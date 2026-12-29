@@ -13,6 +13,7 @@ import { TrendsPage } from './pages/trends.js';
 import { QualityPage } from './pages/quality.js';
 import { AlarmsPage } from './pages/alarms.js';
 import { TrainingPage } from './pages/training.js';
+import { CalibrationPage } from './pages/calibration.js';
 import { InstructorConsole, PitchTour, ArchitectureModal } from './pages/pitch_tools.js';
 
 const EQUIPMENT_SPECS = {
@@ -209,6 +210,10 @@ class ScadaApp {
         client: this.client,
         showToast: (msg, type) => this.showToast(msg, type),
         onNavigate: (p) => this.navigateTo(p),
+      }),
+      calibration: new CalibrationPage(document.getElementById('page-calibration'), {
+        client: this.client,
+        showToast: (msg, type) => this.showToast(msg, type),
       }),
     };
 
@@ -469,7 +474,7 @@ class ScadaApp {
     }
     this._updateHeader(state);
 
-    // Update all 7 page views + Instructor Console
+    // Update all 8 page views + Instructor Console
     this.pages.overview.update(state, this.config);
     this.pages.feed_train.update(state, this.config);
     this.pages.control.update(state);
@@ -477,6 +482,7 @@ class ScadaApp {
     this.pages.quality.update(state);
     this.pages.alarms.update(state);
     this.pages.training.update(state);
+    this.pages.calibration.update(state);
     this.instructorConsole?.update(state);
 
     if (this.drawerEqId) {
@@ -570,6 +576,11 @@ class ScadaApp {
       navBadge.textContent = String(count);
       navBadge.classList.toggle('hidden', count === 0);
       navBadge.classList.toggle('warning', sevClass === 'warning');
+    }
+
+    const calDot = document.getElementById('nav-cal-dot');
+    if (calDot) {
+      calDot.classList.toggle('hidden', !state.copilot?.calibrated);
     }
 
     // V0.3 Utilities, Recipe, Tower Scale & Live Cost-of-Mistake Strip

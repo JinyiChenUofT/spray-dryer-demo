@@ -129,7 +129,7 @@ html, body {
 .brand-sub {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: nowrap;
 }
 
@@ -143,6 +143,7 @@ html, body {
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-training {
@@ -155,9 +156,9 @@ html, body {
   background: var(--bg-elevated);
   color: var(--text-secondary);
   border: 1px solid var(--border);
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: none;
+  overflow: visible;
 }
 
 .badge-scenario.exam-active {
@@ -2996,6 +2997,326 @@ html[data-theme="classic"] .seg-btn.active {
 }
 
 /* ==========================================================================
+   V0.4 Stage-2 Automation Bridge: Page 08 Calibration & Advisory Copilot
+   ========================================================================== */
+.nav-cal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+}
+
+.stage2-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--cyan-border);
+  border-left: 4px solid var(--cyan);
+  border-radius: var(--radius-md);
+}
+.stage2-banner.calibrated {
+  border-color: var(--emerald-border);
+  border-left-color: var(--emerald);
+}
+
+.copilot-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr 1.25fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.copilot-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.soft-sensor-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.soft-sensor-val {
+  font-size: 28px;
+  font-weight: 750;
+  color: var(--cyan);
+}
+
+.soft-sensor-unc {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--amber);
+}
+.soft-sensor-unc.tight {
+  color: var(--emerald);
+}
+
+.lab-qc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.ontario-opt-box {
+  padding: 10px 11px;
+  background: var(--emerald-dim);
+  border: 1px solid var(--emerald-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ontario-opt-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--emerald);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.ontario-opt-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ontario-opt-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ontario-opt-cell span {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.ontario-opt-cell strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* Predictive Risk Gauges */
+.risk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.risk-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.risk-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+}
+.risk-bar-track {
+  height: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.risk-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--emerald);
+  transition: width 0.25s ease-out;
+}
+.risk-bar-fill.warning { background: var(--amber); }
+.risk-bar-fill.critical { background: var(--crimson); }
+
+/* Prioritized Advisory Feed */
+.advisory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.advisory-card {
+  padding: 9px 11px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.advisory-card.CRITICAL { border-left-color: var(--crimson); background: var(--crimson-dim); }
+.advisory-card.WARNING  { border-left-color: var(--amber); background: var(--amber-dim); }
+.advisory-card.OPTIMIZE { border-left-color: var(--emerald); background: var(--emerald-dim); }
+
+.advisory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.advisory-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.advisory-detail {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.advisory-impact {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cyan);
+}
+.advisory-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+}
+.advisory-readonly-cap {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Auto-Calibration Workbench */
+.cal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bg-inset);
+  border-bottom: 1px solid var(--border);
+}
+.cal-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cal-kpi-card {
+  padding: 10px 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cal-kpi-arrow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.cal-kpi-before {
+  font-size: 12.5px;
+  color: var(--amber);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+.cal-kpi-after {
+  color: var(--emerald);
+}
+
+.cal-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.cal-chart-card {
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cal-chart-canvas-wrap {
+  width: 100%;
+  height: 225px;
+  position: relative;
+}
+.cal-chart-canvas-wrap canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cal-action-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.opcua-sec-banner {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(56, 189, 248, 0.08);
+  border-left: 3px solid var(--cyan);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* Classic Light Theme overrides for Page 08 */
+html[data-theme="classic"] .stage2-banner {
+  background: #edf4fb;
+}
+html[data-theme="classic"] .stage2-banner.calibrated {
+  background: #ecfdf5;
+}
+html[data-theme="classic"] .ontario-opt-box {
+  background: #ecfdf5;
+}
+html[data-theme="classic"] .advisory-card.CRITICAL {
+  background: #fee2e2;
+}
+html[data-theme="classic"] .advisory-card.WARNING {
+  background: #fef3c7;
+}
+html[data-theme="classic"] .advisory-card.OPTIMIZE {
+  background: #ecfdf5;
+}
+
+/* ==========================================================================
    Responsive Adjustments for 1280x800 and 1440x900 viewports
    ========================================================================== */
 @media (max-width: 1460px) {
@@ -3006,8 +3327,7 @@ html[data-theme="classic"] .seg-btn.active {
   .clock-cluster { padding: 3px 7px; gap: 7px; }
   .clock-time { font-size: 13.5px; }
   .brand-title { font-size: 12.5px; }
-  .badge-scenario { max-width: 120px; }
-  .nav-tab { padding: 0 10px; font-size: 12px; }
+  .nav-tab { padding: 0 9px; font-size: 11.5px; }
 }
 
 @media (max-width: 1280px) {
@@ -3018,6 +3338,8 @@ html[data-theme="classic"] .seg-btn.active {
   .cip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .econ-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .report-hero-v03 { grid-template-columns: 170px 210px 1fr; }
+  .copilot-grid { grid-template-columns: 1fr 1fr; }
+  .cal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 1024px) {
@@ -3027,8 +3349,9 @@ html[data-theme="classic"] .seg-btn.active {
   .aux-control-grid { grid-template-columns: 1fr; }
   .quality-top-grid, .quality-mid-grid { grid-template-columns: 1fr; }
   .reserved-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .exam-console-grid, .report-hero, .report-hero-v03, .arch-grid { grid-template-columns: 1fr; }
+  .exam-console-grid, .report-hero, .report-hero-v03, .arch-grid, .copilot-grid, .cal-charts-grid { grid-template-columns: 1fr; }
   .cip-grid, .econ-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
 
 

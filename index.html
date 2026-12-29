@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MSD Spray Dryer Simulator — SCADA HMI V0.3 Pitch Edition</title>
+  <title>MSD Spray Dryer Simulator — SCADA HMI V0.4 Stage-2 Copilot</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='4' fill='%231a2636' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='M9 7h10v7l-5 7-5-7V7z' fill='none' stroke='%23e6edf5' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cline x1='14' y1='5' x2='14' y2='11' stroke='%2338bdf8' stroke-width='1.6'/%3E%3Ccircle cx='14' cy='14' r='1.7' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="css/scada.css" />
 </head>
@@ -21,7 +21,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title" data-i18n="app.title">喷雾干燥模拟器 V0.3</div>
+          <div class="brand-title" data-i18n="app.title">喷雾干燥模拟器 V0.4</div>
           <div class="brand-sub">
             <span class="badge badge-training" data-i18n="app.training_badge">TRAINING ONLY · 教学</span>
             <span id="hdr-phase-badge" class="badge badge-phase production mono">PRODUCTION</span>
@@ -149,9 +149,14 @@
         <span class="nav-label" data-i18n="nav.training">培训与考核评估</span>
         <span id="nav-exam-dot" class="nav-exam-dot hidden" title="Exam Active"></span>
       </button>
+      <button class="nav-tab" data-page="calibration">
+        <span class="nav-idx mono">08</span>
+        <span class="nav-label" data-i18n="nav.calibration">标定与自动副驾驶</span>
+        <span id="nav-cal-dot" class="nav-cal-dot hidden" title="Calibrated Model Active"></span>
+      </button>
     </nav>
 
-    <!-- Main Content Viewport (7 Pages) -->
+    <!-- Main Content Viewport (8 Pages) -->
     <main id="scada-viewport" class="scada-viewport">
       <section id="page-overview" class="scada-page active"></section>
       <section id="page-feed_train" class="scada-page"></section>
@@ -160,6 +165,7 @@
       <section id="page-quality" class="scada-page"></section>
       <section id="page-alarms" class="scada-page"></section>
       <section id="page-training" class="scada-page"></section>
+      <section id="page-calibration" class="scada-page"></section>
     </main>
 
     <!-- V0.3 Global Persistent 34px Bottom Live Alarm Strip -->

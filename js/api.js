@@ -8,8 +8,90 @@
 
 import { EMBEDDED_CONFIG } from './embedded_config.js';
 
-const VERSION = '0.3.0-static';
+const VERSION = '0.4.0-static';
 const VALID_SPEEDS = new Set([1, 2, 5, 10]);
+
+// V0.4 Read-Only OPC UA 18-Tag Mapping
+const OPCUA_ENDPOINT_TEMPLATE = 'opc.tcp://<plant-historian>:4840/msd-dryer';
+const OPCUA_TAG_MAP = [
+  { opcua_node: 'ns=2;s=MSD.Feed.FT231.Flow',          isa_tag: 'FT-231',   sim_field: 'feed_flow_kgh',             unit: 'kg/h',  direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Feed.DT231.Density',       isa_tag: 'DT-231',   sim_field: 'feed_density_kg_m3',        unit: 'kg/m³', direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Feed.AT231.TS',            isa_tag: 'AT-231',   sim_field: 'feed_ts_pct',               unit: '%',     direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Feed.TT221.Temp',          isa_tag: 'TT-221',   sim_field: 'feed_temp_c',               unit: '°C',    direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Feed.LT202.Level',         isa_tag: 'LT-202',   sim_field: 'active_tank_level_pct',     unit: '%',     direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Feed.PDT231.FilterDP',     isa_tag: 'PDT-231',  sim_field: 'duplex_filter_dp_bar',      unit: 'bar',   direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.HPP.PT242.Discharge',      isa_tag: 'PT-242',   sim_field: 'hpp_pressure_bar',          unit: 'bar',   direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.HPP.PT242L.LubeOil',       isa_tag: 'PT-242L',  sim_field: 'hpp_lube_oil_pressure_bar', unit: 'bar',   direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Air.TT103.MainInlet',      isa_tag: 'TT-103',   sim_field: 'main_air_temp_c',           unit: '°C',    direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Air.FT101.MainFlow',       isa_tag: 'FT-101',   sim_field: 'main_air_flow_kgh',         unit: 'kg/h',  direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Chamber.TT301A.Exhaust',   isa_tag: 'TT-301A',  sim_field: 'exhaust_temp_c',            unit: '°C',    direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Chamber.MT301.ExhaustRH',  isa_tag: 'MT-301',   sim_field: 'exhaust_rh_pct',            unit: '%',     direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Chamber.PT301.Vacuum',     isa_tag: 'PT-301',   sim_field: 'chamber_pressure_mbar',     unit: 'mbar',  direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.SFB.TT302.DeltaT',         isa_tag: 'ΔTT-302',  sim_field: 'sfb_temp_diff_c',           unit: '°C',    direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.VFB.FT400.TotalFlow',      isa_tag: 'FT-400',   sim_field: 'vfb_air_flow_total_kgh',    unit: 'kg/h',  direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.BagFilter.PDT502.DP',      isa_tag: 'PDT-502',  sim_field: 'bagfilter_dp_mbar',         unit: 'mbar',  direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.BagFilter.PT503.PulseAir', isa_tag: 'PT-503',   sim_field: 'bagfilter_pulse_air_bar',   unit: 'bar',   direction: 'READ' },
+  { opcua_node: 'ns=2;s=MSD.Outlet.TT403.PowderTemp',  isa_tag: 'TT-403',   sim_field: 'powder_outlet_temp_c',      unit: '°C',    direction: 'READ' },
+];
+
+const CALIB_CSV_COLUMNS = [
+  'minute', 'feed_flow_kgh', 'feed_ts_pct', 'feed_temp_c', 'active_nozzles',
+  'main_air_temp_c', 'main_air_flow_kgh', 'sfb_air_temp_c', 'sfb_air_flow_kgh',
+  'vfb_air_flow_total_kgh', 'vfb_z1_temp_c', 'vfb_z2_temp_c', 'vfb_z3_temp_c',
+  'hpp_pressure_bar', 'exhaust_temp_c', 'qc_powder_moisture_pct', 'qc_powder_outlet_temp_c',
+];
+
+const CALIB_SAMPLE_DATASETS = {
+  ontario_1500_if: {
+    id: 'ontario_1500_if',
+    name_en: 'Ontario 1.5 t/h Infant Formula (Synthetic DCS+QC)',
+    name_zh: '安省 1.5 t/h 婴配乳粉塔（合成 DCS+化验数据）',
+    description_en: '3-hour 1-min historical DCS export (180 rows + 18 lab QC samples) with higher shell heat loss (UA=1.28 kW/K), tighter nozzle wear (K=0.00079), and shifted 3-stage drying kinetics.',
+    description_zh: '3 小时 1 分钟粒度 DCS 历史导出（180 行 + 18 组实验室水分/粉温化验），模拟更高塔壁散热（UA=1.28）、更紧喷嘴流阻（K=0.00079）与偏移的三段干燥特性。',
+    rows: 180,
+    capacity_tph: 1.5,
+    capacity_scale: 1.0,
+    recipe_id: 'infant_formula',
+    seed: 202601,
+    true_params: {
+      k_nozzle: 0.00079,
+      chamber_ua_loss_kw_k: 1.28,
+      stage1_x_ref_pct: 8.48,
+      stage1_k_texh: -0.29,
+      stage2_dx_nom_pct: 3.15,
+      vfb_z3_cooling_ntu: 1.18,
+    },
+  },
+  ontario_3000_smp: {
+    id: 'ontario_3000_smp',
+    name_en: 'Ontario 3.0 t/h Skim Milk Tower (Synthetic DCS+QC)',
+    name_zh: '安省 3.0 t/h 脱脂乳粉塔（合成 DCS+化验数据）',
+    description_en: '3-hour 2.0x scale-up dairy tower DCS+QC dataset (180 rows + 18 lab QC) with lower shell loss (UA=0.86 kW/K), wider nozzles (K=0.00066), and stronger SFB/VFB drying & cooling efficiency.',
+    description_zh: '3 小时 2.0 倍产能脱脂乳粉塔 DCS+化验数据（180 行 + 18 组化验），模拟更低散热损失（UA=0.86）、大口径喷嘴（K=0.00066）及更强流化床干燥冷却能力。',
+    rows: 180,
+    capacity_tph: 3.0,
+    capacity_scale: 2.0,
+    recipe_id: 'skim_milk',
+    seed: 202602,
+    true_params: {
+      k_nozzle: 0.00066,
+      chamber_ua_loss_kw_k: 0.86,
+      stage1_x_ref_pct: 7.65,
+      stage1_k_texh: -0.22,
+      stage2_dx_nom_pct: 3.65,
+      vfb_z3_cooling_ntu: 1.48,
+    },
+  },
+};
+
+const CALIB_PARAM_META = [
+  ['k_nozzle', 'Nozzle Resistance Coeff (K)', '喷嘴流阻系数 (K)', 'bar/(kg/h)²', 5],
+  ['chamber_ua_loss_kw_k', 'Chamber Heat Loss (UA)', '主塔散热系数 (UA)', 'kW/K', 3],
+  ['stage1_x_ref_pct', 'Stage-1 Base Moisture', '主塔一段基准水分', '%', 2],
+  ['stage1_k_texh', 'Exhaust-Moisture Sensitivity', '排风-水分敏感度', '%/°C', 3],
+  ['stage2_dx_nom_pct', 'SFB Moisture Removal', 'SFB 二段脱水能力', '%', 2],
+  ['vfb_z3_cooling_ntu', 'VFB Zone-D Cooling NTU', 'VFB 冷风段换热系数 (NTU)', '-', 2],
+];
 
 const ALL_SEQUENCES = [
   'AIR_INTAKE_HEAT_ON',
@@ -439,18 +521,601 @@ function buildReportHtml(report) {
 }
 
 // ---------------------------------------------------------------------------
-// Complete Client-Side Simulator Runtime (V0.2 Full-Plant MSD)
+// V0.4 Client-Side Historical DCS Auto-Calibration Engine & YAML Exporter
+// ---------------------------------------------------------------------------
+
+function makeSeededRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeGaussRng(seed) {
+  const u = makeSeededRng(seed);
+  return (sigma) => {
+    const u1 = Math.max(1e-9, u());
+    const u2 = u();
+    return sigma * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  };
+}
+
+function getBaselineCalibParams(profile) {
+  const em = profile.empirical_model;
+  return {
+    k_nozzle: Number(profile.nozzle_configs['6x_std'].k_nozzle),
+    chamber_ua_loss_kw_k: Number(em.chamber_ua_loss_kw_k),
+    stage1_x_ref_pct: Number(em.stage1_chamber_moisture.x_ref_pct),
+    stage1_k_texh: Number(em.stage1_chamber_moisture.k_texh),
+    stage2_dx_nom_pct: Number(em.stage2_sfb.dx_nom_pct),
+    vfb_z3_cooling_ntu: Number(em.stage3_vfb.zone3_cooling.cooling_ntu_nom),
+  };
+}
+
+function predictSteadyStateRow(row, profile, params, capScale = 1.0) {
+  const consts = profile.physical_constants;
+  const em = profile.empirical_model;
+  const hppCfg = em.hpp_atomization;
+  const st1 = em.stage1_chamber_moisture;
+  const st2 = em.stage2_sfb;
+  const st3 = em.stage3_vfb;
+
+  const scale = Math.max(0.1, Number(capScale));
+  const qFeed = Math.max(100, Number(row.feed_flow_kgh) / scale);
+  const feedTs = clip(Number(row.feed_ts_pct), 25, 60);
+  const feedTemp = Number(row.feed_temp_c ?? 65);
+  const nActive = Math.max(1, Math.round(Number(row.active_nozzles ?? 6)));
+  const mainAirTemp = Number(row.main_air_temp_c);
+  const mainAirFlow = Math.max(5000, Number(row.main_air_flow_kgh) / scale);
+  const sfbAirTemp = Number(row.sfb_air_temp_c ?? 95);
+  const sfbAirFlow = Math.max(500, Number(row.sfb_air_flow_kgh ?? 5500 * scale) / scale);
+  const vfbFlow = Math.max(2000, Number(row.vfb_air_flow_total_kgh ?? 11000 * scale) / scale);
+  const vfbZ1Temp = Number(row.vfb_z1_temp_c ?? 80);
+  const vfbZ2Temp = Number(row.vfb_z2_temp_c ?? 60);
+  const vfbZ3Temp = Number(row.vfb_z3_temp_c ?? 22);
+
+  const tAmb = Number(profile.ambient.temp_c);
+  const rhAmb = Number(profile.ambient.rh_pct);
+  const yAmb = humidityRatioFromTRh(tAmb, rhAmb, consts.p_atm_kpa);
+
+  const fVisc = Math.max(0.5, 1 + hppCfg.viscosity_ts_slope * (feedTs - hppCfg.ts_ref_pct));
+  const pHpp = Number(params.k_nozzle) * (qFeed / nActive) ** 2 * fVisc;
+  const smd = hppCfg.smd_ref_um * (hppCfg.p_ref_bar / Math.max(pHpp, 40)) ** hppCfg.smd_pressure_exp * fVisc ** hppCfg.smd_visc_exp;
+
+  const mS = qFeed * (feedTs / 100);
+  const mWIn = qFeed - mS;
+  const hFeedIn = (mS * consts.cp_dry_solids_kj_kgk + mWIn * consts.cp_liquid_water_kj_kgk) * feedTemp;
+  const mAirExh = mainAirFlow + sfbAirFlow;
+  const hMainIn = mainAirFlow * moistAirEnthalpy(mainAirTemp, yAmb, consts);
+  const hSfbIn = sfbAirFlow * moistAirEnthalpy(sfbAirTemp, yAmb, consts);
+  const uaKjh = Number(params.chamber_ua_loss_kw_k) * 3600;
+
+  let tExh = 85;
+  let rhExh = st1.rh_exh_ref_pct;
+  let xCh = Number(params.stage1_x_ref_pct);
+  let xSfb = 4.6;
+  let tPSfb = 65;
+
+  const sfbTempF = Math.max(0.4, 1 + st2.k_temp * (sfbAirTemp - st2.t_ref_c));
+  const sfbFlowF = (sfbAirFlow / st2.flow_ref_kgh) ** st2.flow_exp;
+  const sfbLoadF = (st2.solids_ref_kgh / Math.max(mS, 400)) ** st2.load_exp;
+  const sfbMult = Number(params.stage2_dx_nom_pct) * sfbTempF * sfbFlowF * sfbLoadF;
+
+  for (let i = 0; i < 18; i++) {
+    xCh = clip(
+      Number(params.stage1_x_ref_pct) +
+        Number(params.stage1_k_texh) * (tExh - st1.t_exh_ref_c) +
+        st1.k_rh * (rhExh - st1.rh_exh_ref_pct) +
+        st1.k_smd * (smd - hppCfg.smd_ref_um) +
+        st1.k_ts * (feedTs - hppCfg.ts_ref_pct),
+      st1.min_pct,
+      st1.max_pct
+    );
+    const driveSfb = Math.max(0, (xCh - st2.x_eq_pct) / (8.0 - st2.x_eq_pct));
+    const wetDamp = Math.max(st2.wet_bed_damp_min, 1 - st2.wet_bed_damp_slope * Math.max(0, xCh - st2.wet_bed_threshold_pct));
+    xSfb = Math.max(st2.x_eq_pct, xCh - sfbMult * driveSfb ** st2.drive_exp * wetDamp);
+    tPSfb = st2.bed_temp_coeff_texh * tExh + st2.bed_temp_coeff_tsfb * sfbAirTemp + st2.bed_temp_offset_c;
+
+    const wSfb = wetToDryBasis(xSfb);
+    const mEvap12 = Math.max(0, mWIn - mS * wSfb);
+    const yExh = (mAirExh * yAmb + mEvap12) / mAirExh;
+    const hPSfb = (mS * consts.cp_dry_solids_kj_kgk + mS * wSfb * consts.cp_liquid_water_kj_kgk) * tPSfb;
+    const qLossKjh = uaKjh * (0.5 * (mainAirTemp + tExh) - tAmb);
+    const hAvail = hMainIn + hSfbIn + hFeedIn - hPSfb - qLossKjh;
+    const tNew = (hAvail / mAirExh - yExh * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yExh * consts.cp_water_vapor_kj_kgk);
+    const tClamped = clip(tNew, tAmb, mainAirTemp);
+    const diff = Math.abs(tClamped - tExh);
+    tExh = 0.78 * tClamped + 0.22 * tExh;
+    rhExh = rhFromTY(tExh, yExh, consts.p_atm_kpa);
+    if (diff < 1e-6) break;
+  }
+
+  const ratios = profile.nominal_setpoints.vfb_zone_flow_ratios;
+  const mV1 = vfbFlow * ratios.zone1_drying;
+  const mV2 = vfbFlow * ratios.zone2_drying;
+  const mV3 = vfbFlow * ratios.zone3_cooling;
+  const { zone1: z1, zone2: z2, zone3_cooling: z3 } = st3;
+
+  const d1 = Math.max(0, (xSfb - z1.x_eq_pct) / (z1.x_in_ref_pct - z1.x_eq_pct));
+  const dx1 = z1.dx_nom_pct * d1 ** z1.drive_exp * Math.max(0.3, 1 + z1.k_temp * (vfbZ1Temp - z1.t_ref_c)) * (Math.max(100, mV1) / z1.flow_ref_kgh) ** z1.flow_exp * sfbLoadF;
+  const xV1 = Math.max(z1.x_eq_pct, xSfb - dx1);
+
+  const d2 = Math.max(0, (xV1 - z2.x_eq_pct) / (z2.x_in_ref_pct - z2.x_eq_pct));
+  const dx2 = z2.dx_nom_pct * d2 ** z2.drive_exp * Math.max(0.3, 1 + z2.k_temp * (vfbZ2Temp - z2.t_ref_c)) * (Math.max(100, mV2) / z2.flow_ref_kgh) ** z2.flow_exp * sfbLoadF;
+  const xV2 = Math.max(z2.x_eq_pct, xV1 - dx2);
+
+  const d3 = Math.max(0, (xV2 - z3.x_eq_pct) / (z3.x_in_ref_pct - z3.x_eq_pct));
+  const dx3 = z3.dx_nom_pct * d3 * (Math.max(100, mV3) / z3.flow_ref_kgh) ** z3.flow_exp;
+  const xFinal = Math.max(1.5, xV2 - dx3);
+
+  const tPV1 = tPSfb + 0.35 * (vfbZ1Temp - tPSfb) * Math.min(1.3, (Math.max(100, mV1) / z1.flow_ref_kgh) ** z1.flow_exp) - 3.0 * dx1;
+  const tPV2 = tPV1 + 0.4 * (vfbZ2Temp - tPV1) * Math.min(1.3, (Math.max(100, mV2) / z2.flow_ref_kgh) ** z2.flow_exp) - 2.5 * dx2;
+  const epsCool = 1 - Math.exp(-Number(params.vfb_z3_cooling_ntu) * (Math.max(100, mV3) / z3.flow_ref_kgh) * (st2.solids_ref_kgh / Math.max(mS, 400)) ** z3.solids_load_exp);
+  const tPOut = tPV2 - epsCool * (tPV2 - vfbZ3Temp);
+  return [pHpp, tExh, xFinal, tPOut];
+}
+
+function generateSampleRowsJs(sampleId, profile) {
+  const meta = CALIB_SAMPLE_DATASETS[sampleId];
+  if (!meta) throw new Error(`Unknown sample_id '${sampleId}'`);
+  const gauss = makeGaussRng(meta.seed);
+  const scale = meta.capacity_scale;
+  const baseTs = meta.recipe_id === 'infant_formula' ? 48.0 : 46.0;
+  const baseMainT = meta.recipe_id === 'infant_formula' ? 190.0 : 198.0;
+  const rows = [];
+
+  for (let m = 0; m < meta.rows; m++) {
+    const qNorm = 3000 + 280 * Math.sin((2 * Math.PI * m) / 95) + 120 * Math.cos((2 * Math.PI * m) / 43);
+    const ts = baseTs + 1.5 * Math.sin((2 * Math.PI * m) / 130 + 0.6);
+    const fTemp = 65 + 1.2 * Math.sin((2 * Math.PI * m) / 70);
+    const nNoz = qNorm > 3220 ? 7 : qNorm < 2760 ? 5 : 6;
+    const mainT = baseMainT + 6.5 * Math.sin((2 * Math.PI * m) / 80 + 1.1) + 2.5 * Math.cos((2 * Math.PI * m) / 35);
+    const mainFlowNorm = 36500 + 1800 * Math.sin((2 * Math.PI * m) / 110);
+    const sfbT = 95 + 5.5 * Math.sin((2 * Math.PI * m) / 65);
+    const sfbFlowNorm = 5500 + 450 * Math.cos((2 * Math.PI * m) / 88);
+    const vfbFlowNorm = 11000 + 1200 * Math.sin((2 * Math.PI * m) / 75 + 0.4);
+    const vfbZ1T = 80 + 3 * Math.sin((2 * Math.PI * m) / 90);
+    const vfbZ2T = 60 + 2.5 * Math.cos((2 * Math.PI * m) / 85);
+    const vfbZ3T = 22 + 2 * Math.sin((2 * Math.PI * m) / 60);
+
+    const row = {
+      minute: m,
+      feed_flow_kgh: roundN(qNorm * scale, 1),
+      feed_ts_pct: roundN(ts, 2),
+      feed_temp_c: roundN(fTemp, 2),
+      active_nozzles: nNoz,
+      main_air_temp_c: roundN(mainT, 2),
+      main_air_flow_kgh: roundN(mainFlowNorm * scale, 1),
+      sfb_air_temp_c: roundN(sfbT, 2),
+      sfb_air_flow_kgh: roundN(sfbFlowNorm * scale, 1),
+      vfb_air_flow_total_kgh: roundN(vfbFlowNorm * scale, 1),
+      vfb_z1_temp_c: roundN(vfbZ1T, 2),
+      vfb_z2_temp_c: roundN(vfbZ2T, 2),
+      vfb_z3_temp_c: roundN(vfbZ3T, 2),
+    };
+    const [pTrue, exhTrue, xTrue, toutTrue] = predictSteadyStateRow(row, profile, meta.true_params, scale);
+    row.hpp_pressure_bar = roundN(pTrue + gauss(0.55), 2);
+    row.exhaust_temp_c = roundN(exhTrue + gauss(0.16), 2);
+    if (m % 10 === 5) {
+      row.qc_powder_moisture_pct = roundN(xTrue + gauss(0.035), 3);
+      row.qc_powder_outlet_temp_c = roundN(toutTrue + gauss(0.16), 2);
+    } else {
+      row.qc_powder_moisture_pct = null;
+      row.qc_powder_outlet_temp_c = null;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function buildSampleCsvJs(sampleId, profile) {
+  const rows = generateSampleRowsJs(sampleId, profile);
+  const lines = [CALIB_CSV_COLUMNS.join(',')];
+  for (const r of rows) {
+    lines.push(CALIB_CSV_COLUMNS.map((c) => (r[c] == null ? '' : String(r[c]))).join(','));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function parseDcsCsvJs(csvText) {
+  const text = String(csvText || '').trim();
+  if (!text) throw new Error('CSV text is empty.');
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) throw new Error('CSV must include header and data rows.');
+  const headers = lines[0].split(',').map((h) => h.trim());
+  const req = ['feed_flow_kgh', 'feed_ts_pct', 'main_air_temp_c', 'main_air_flow_kgh', 'hpp_pressure_bar', 'exhaust_temp_c'];
+  const missing = req.filter((c) => !headers.includes(c));
+  if (missing.length) throw new Error(`Missing required DCS CSV columns: ${missing.join(', ')}`);
+
+  const optNum = (v) => {
+    if (v == null) return null;
+    const s = String(v).trim();
+    if (!s || ['nan', 'null', 'none', '-'].includes(s.toLowerCase())) return null;
+    const n = Number(s);
+    if (Number.isNaN(n)) throw new Error(`Non-numeric CSV value '${s}'`);
+    return n;
+  };
+
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const vals = lines[i].split(',');
+    const rec = {};
+    headers.forEach((h, idx) => { rec[h] = vals[idx] ?? ''; });
+    const q = optNum(rec.feed_flow_kgh);
+    const ts = optNum(rec.feed_ts_pct);
+    const mt = optNum(rec.main_air_temp_c);
+    const mf = optNum(rec.main_air_flow_kgh);
+    const hp = optNum(rec.hpp_pressure_bar);
+    const et = optNum(rec.exhaust_temp_c);
+    if ([q, ts, mt, mf, hp, et].some((x) => x == null)) continue;
+    const minV = optNum(rec.minute);
+    rows.push({
+      minute: minV != null ? Math.round(minV) : i - 1,
+      feed_flow_kgh: q,
+      feed_ts_pct: ts,
+      feed_temp_c: optNum(rec.feed_temp_c) ?? 65,
+      active_nozzles: Math.round(optNum(rec.active_nozzles) ?? 6),
+      main_air_temp_c: mt,
+      main_air_flow_kgh: mf,
+      sfb_air_temp_c: optNum(rec.sfb_air_temp_c) ?? 95,
+      sfb_air_flow_kgh: optNum(rec.sfb_air_flow_kgh) ?? mf * (5500 / 36500),
+      vfb_air_flow_total_kgh: optNum(rec.vfb_air_flow_total_kgh) ?? mf * (11000 / 36500),
+      vfb_z1_temp_c: optNum(rec.vfb_z1_temp_c) ?? 80,
+      vfb_z2_temp_c: optNum(rec.vfb_z2_temp_c) ?? 60,
+      vfb_z3_temp_c: optNum(rec.vfb_z3_temp_c) ?? 22,
+      hpp_pressure_bar: hp,
+      exhaust_temp_c: et,
+      qc_powder_moisture_pct: optNum(rec.qc_powder_moisture_pct),
+      qc_powder_outlet_temp_c: optNum(rec.qc_powder_outlet_temp_c),
+    });
+  }
+  if (rows.length < 5) throw new Error(`CSV must contain at least 5 valid DCS rows (found ${rows.length}).`);
+  return rows;
+}
+
+function goldenSectionMin(fn, lo, hi, iters = 22) {
+  const gr = (Math.sqrt(5) - 1) / 2;
+  let a = lo;
+  let b = hi;
+  let c = b - gr * (b - a);
+  let d = a + gr * (b - a);
+  let fc = fn(c);
+  let fd = fn(d);
+  for (let i = 0; i < iters; i++) {
+    if (fc < fd) {
+      b = d;
+      d = c;
+      fd = fc;
+      c = b - gr * (b - a);
+      fc = fn(c);
+    } else {
+      a = c;
+      c = d;
+      fc = fd;
+      d = a + gr * (b - a);
+      fd = fn(d);
+    }
+  }
+  return 0.5 * (a + b);
+}
+
+function calcRmse(actual, pred) {
+  if (!actual.length) return 0;
+  let s = 0;
+  for (let i = 0; i < actual.length; i++) s += (actual[i] - pred[i]) ** 2;
+  return Math.sqrt(s / actual.length);
+}
+
+function calcR2(actual, pred) {
+  if (actual.length < 2) return 1;
+  const mean = actual.reduce((a, b) => a + b, 0) / actual.length;
+  let ssTot = 0;
+  let ssRes = 0;
+  for (let i = 0; i < actual.length; i++) {
+    ssTot += (actual[i] - mean) ** 2;
+    ssRes += (actual[i] - pred[i]) ** 2;
+  }
+  if (ssTot <= 1e-12) return ssRes <= 1e-12 ? 1 : 0;
+  return clip(1 - ssRes / ssTot, -1, 1);
+}
+
+function toSimpleYaml(obj, indent = 0) {
+  const pad = '  '.repeat(indent);
+  if (obj === null || obj === undefined) return 'null';
+  if (typeof obj === 'boolean' || typeof obj === 'number') return String(obj);
+  if (typeof obj === 'string') return JSON.stringify(obj);
+  if (Array.isArray(obj)) {
+    if (!obj.length) return '[]';
+    if (obj.every((v) => typeof v !== 'object' || v === null)) return `[${obj.map((v) => toSimpleYaml(v, 0)).join(', ')}]`;
+    return obj.map((v) => `${pad}- ${typeof v === 'object' ? `\n${toSimpleYaml(v, indent + 1)}` : toSimpleYaml(v, 0)}`).join('\n');
+  }
+  return Object.entries(obj)
+    .map(([k, v]) => {
+      if (v && typeof v === 'object' && (!Array.isArray(v) || v.some((x) => x && typeof x === 'object'))) {
+        return `${pad}${k}:\n${toSimpleYaml(v, indent + 1)}`;
+      }
+      return `${pad}${k}: ${toSimpleYaml(v, 0)}`;
+    })
+    .join('\n');
+}
+
+function generateCalibratedYamlJs(profile, fittedParams, datasetName) {
+  const cal = deepClone(profile);
+  const slug = String(datasetName || 'plant').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 36) || 'plant';
+  cal.profile_meta.profile_id = `calibrated_${slug}`;
+  cal.profile_meta.calibrated_from = datasetName;
+  cal.profile_meta.version = '0.4.0';
+  const baseK = Number(cal.nozzle_configs['6x_std'].k_nozzle);
+  const ratio = Number(fittedParams.k_nozzle) / Math.max(1e-9, baseK);
+  for (const spec of Object.values(cal.nozzle_configs)) {
+    if (spec && typeof spec.k_nozzle === 'number') spec.k_nozzle = roundN(spec.k_nozzle * ratio, 6);
+  }
+  cal.empirical_model.chamber_ua_loss_kw_k = roundN(fittedParams.chamber_ua_loss_kw_k, 5);
+  cal.empirical_model.stage1_chamber_moisture.x_ref_pct = roundN(fittedParams.stage1_x_ref_pct, 4);
+  cal.empirical_model.stage1_chamber_moisture.k_texh = roundN(fittedParams.stage1_k_texh, 4);
+  cal.empirical_model.stage2_sfb.dx_nom_pct = roundN(fittedParams.stage2_dx_nom_pct, 4);
+  cal.empirical_model.stage3_vfb.zone3_cooling.cooling_ntu_nom = roundN(fittedParams.vfb_z3_cooling_ntu, 4);
+  return `# Auto-Calibrated Factory Profile — ${datasetName}\n# TRAINING ONLY / Stage-2 Automation Bridge Calibration Export\n${toSimpleYaml(cal)}\n`;
+}
+
+function runCalibrationJs(profile, { sample_id = null, csv_text = null, dataset_name = null } = {}) {
+  let rows;
+  let dsName;
+  let capScale;
+  if (csv_text && String(csv_text).trim()) {
+    rows = parseDcsCsvJs(csv_text);
+    dsName = (dataset_name || 'Custom Uploaded Plant DCS+QC CSV').trim();
+    const flows = rows.map((r) => Number(r.feed_flow_kgh)).sort((a, b) => a - b);
+    const ratio = flows[Math.floor(flows.length / 2)] / 3000;
+    capScale = ratio >= 0.65 && ratio <= 1.35 ? 1.0 : roundN(ratio, 3);
+  } else {
+    const sid = sample_id || 'ontario_1500_if';
+    rows = generateSampleRowsJs(sid, profile);
+    dsName = dataset_name || CALIB_SAMPLE_DATASETS[sid].name_en;
+    capScale = CALIB_SAMPLE_DATASETS[sid].capacity_scale;
+  }
+
+  const baseline = getBaselineCalibParams(profile);
+  const fitted = { ...baseline };
+  const hppCfg = profile.empirical_model.hpp_atomization;
+
+  const beforeP = [];
+  const beforeExh = [];
+  const beforeAllX = [];
+  const beforeQcX = [];
+  const beforeQcTout = [];
+  const measP = [];
+  const measExh = [];
+  const qcRowsX = [];
+  const qcRowsTout = [];
+  const qcMinutes = [];
+  const measQcX = [];
+  const measQcTout = [];
+
+  for (const r of rows) {
+    const [p0, e0, x0, t0] = predictSteadyStateRow(r, profile, baseline, capScale);
+    beforeP.push(p0);
+    beforeExh.push(e0);
+    beforeAllX.push(x0);
+    measP.push(Number(r.hpp_pressure_bar));
+    measExh.push(Number(r.exhaust_temp_c));
+    if (r.qc_powder_moisture_pct != null) {
+      qcRowsX.push(r);
+      qcMinutes.push(Number(r.minute));
+      measQcX.push(Number(r.qc_powder_moisture_pct));
+      beforeQcX.push(x0);
+    }
+    if (r.qc_powder_outlet_temp_c != null) {
+      qcRowsTout.push(r);
+      measQcTout.push(Number(r.qc_powder_outlet_temp_c));
+      beforeQcTout.push(t0);
+    }
+  }
+
+  // Step 1: Closed-form OLS for k_nozzle
+  let num = 0;
+  let den = 0;
+  for (const r of rows) {
+    const qNorm = Number(r.feed_flow_kgh) / capScale;
+    const nNoz = Math.max(1, Math.round(Number(r.active_nozzles ?? 6)));
+    const fVisc = Math.max(0.5, 1 + hppCfg.viscosity_ts_slope * (Number(r.feed_ts_pct) - hppCfg.ts_ref_pct));
+    const xi = (qNorm / nNoz) ** 2 * fVisc;
+    num += xi * Number(r.hpp_pressure_bar);
+    den += xi * xi;
+  }
+  if (den > 1e-9) fitted.k_nozzle = clip(num / den, 0.00035, 0.0014);
+
+  // Step 2: Golden-Section for chamber_ua_loss_kw_k
+  const stride = Math.max(1, Math.floor(rows.length / 60));
+  const uaRows = rows.filter((_, i) => i % stride === 0);
+  const uaLoss = (ua) => {
+    const c = { ...fitted, chamber_ua_loss_kw_k: ua };
+    let e = 0;
+    for (const r of uaRows) {
+      const [, tPred] = predictSteadyStateRow(r, profile, c, capScale);
+      const d = tPred - Number(r.exhaust_temp_c);
+      e += d * d;
+    }
+    return e / uaRows.length;
+  };
+  fitted.chamber_ua_loss_kw_k = goldenSectionMin(uaLoss, 0.2, 3.0, 22);
+
+  // Step 3: 3D Nelder-Mead Simplex for 3-stage moisture kinetics
+  if (qcRowsX.length) {
+    const moistLossVec = (v) => {
+      const xr = clip(v[0], 5.5, 11.5);
+      const kt = clip(v[1], -0.5, -0.08);
+      const dx = clip(v[2], 1.8, 5.2);
+      const c = { ...fitted, stage1_x_ref_pct: xr, stage1_k_texh: kt, stage2_dx_nom_pct: dx };
+      let e = 0;
+      for (const r of qcRowsX) {
+        const [, , xPred] = predictSteadyStateRow(r, profile, c, capScale);
+        const d = xPred - Number(r.qc_powder_moisture_pct);
+        e += d * d;
+      }
+      const mse = e / qcRowsX.length;
+      const pen =
+        ((v[0] - xr) ** 2 + (v[1] - kt) ** 2 + (v[2] - dx) ** 2) * 10 +
+        5e-5 * (xr - baseline.stage1_x_ref_pct) ** 2 +
+        5e-5 * (dx - baseline.stage2_dx_nom_pct) ** 2 +
+        5e-5 * (kt - baseline.stage1_k_texh) ** 2;
+      return mse + pen;
+    };
+    const x0 = [fitted.stage1_x_ref_pct, fitted.stage1_k_texh, fitted.stage2_dx_nom_pct];
+    let simplex = [
+      [...x0],
+      [x0[0] + 0.6, x0[1], x0[2]],
+      [x0[0], x0[1] - 0.05, x0[2]],
+      [x0[0], x0[1], x0[2] + 0.35],
+    ];
+    let fvals = simplex.map(moistLossVec);
+    for (let it = 0; it < 70; it++) {
+      const ord = [0, 1, 2, 3].sort((a, b) => fvals[a] - fvals[b]);
+      simplex = ord.map((i) => simplex[i]);
+      fvals = ord.map((i) => fvals[i]);
+      if (fvals[3] - fvals[0] < 1e-9) break;
+      const cen = [0, 1, 2].map((j) => (simplex[0][j] + simplex[1][j] + simplex[2][j]) / 3);
+      const xrPt = [0, 1, 2].map((j) => cen[j] + (cen[j] - simplex[3][j]));
+      const fr = moistLossVec(xrPt);
+      if (fvals[0] <= fr && fr < fvals[2]) {
+        simplex[3] = xrPt;
+        fvals[3] = fr;
+      } else if (fr < fvals[0]) {
+        const xePt = [0, 1, 2].map((j) => cen[j] + 2 * (xrPt[j] - cen[j]));
+        const fe = moistLossVec(xePt);
+        if (fe < fr) {
+          simplex[3] = xePt;
+          fvals[3] = fe;
+        } else {
+          simplex[3] = xrPt;
+          fvals[3] = fr;
+        }
+      } else {
+        const xcPt = [0, 1, 2].map((j) => cen[j] + 0.5 * (simplex[3][j] - cen[j]));
+        const fc = moistLossVec(xcPt);
+        if (fc < fvals[3]) {
+          simplex[3] = xcPt;
+          fvals[3] = fc;
+        } else {
+          for (let i = 1; i < 4; i++) {
+            simplex[i] = [0, 1, 2].map((j) => simplex[0][j] + 0.5 * (simplex[i][j] - simplex[0][j]));
+            fvals[i] = moistLossVec(simplex[i]);
+          }
+        }
+      }
+    }
+    fitted.stage1_x_ref_pct = clip(simplex[0][0], 5.5, 11.5);
+    fitted.stage1_k_texh = clip(simplex[0][1], -0.5, -0.08);
+    fitted.stage2_dx_nom_pct = clip(simplex[0][2], 1.8, 5.2);
+    fitted.chamber_ua_loss_kw_k = goldenSectionMin(uaLoss, 0.2, 3.0, 16);
+  }
+
+  // Step 4: Golden-Section for VFB Zone-D Cooling NTU
+  if (qcRowsTout.length) {
+    const ntuLoss = (ntu) => {
+      const c = { ...fitted, vfb_z3_cooling_ntu: ntu };
+      let e = 0;
+      for (const r of qcRowsTout) {
+        const [, , , tPred] = predictSteadyStateRow(r, profile, c, capScale);
+        const d = tPred - Number(r.qc_powder_outlet_temp_c);
+        e += d * d;
+      }
+      return e / qcRowsTout.length;
+    };
+    fitted.vfb_z3_cooling_ntu = goldenSectionMin(ntuLoss, 0.45, 2.8, 22);
+  }
+
+  const fittedRounded = {
+    k_nozzle: roundN(fitted.k_nozzle, 6),
+    chamber_ua_loss_kw_k: roundN(fitted.chamber_ua_loss_kw_k, 4),
+    stage1_x_ref_pct: roundN(fitted.stage1_x_ref_pct, 3),
+    stage1_k_texh: roundN(fitted.stage1_k_texh, 4),
+    stage2_dx_nom_pct: roundN(fitted.stage2_dx_nom_pct, 3),
+    vfb_z3_cooling_ntu: roundN(fitted.vfb_z3_cooling_ntu, 3),
+  };
+
+  const afterP = [];
+  const afterExh = [];
+  const afterAllX = [];
+  const afterQcX = [];
+  const afterQcTout = [];
+  const minutes = [];
+  for (const r of rows) {
+    minutes.push(Number(r.minute));
+    const [p1, e1, x1, t1] = predictSteadyStateRow(r, profile, fittedRounded, capScale);
+    afterP.push(p1);
+    afterExh.push(e1);
+    afterAllX.push(x1);
+    if (r.qc_powder_moisture_pct != null) afterQcX.push(x1);
+    if (r.qc_powder_outlet_temp_c != null) afterQcTout.push(t1);
+  }
+
+  const parameters = CALIB_PARAM_META.map(([key, en, zh, unit, digs]) => ({
+    key,
+    label_en: en,
+    label_zh: zh,
+    before: roundN(baseline[key], digs),
+    after: roundN(fittedRounded[key], digs),
+    unit,
+  }));
+
+  return {
+    dataset_name: dsName,
+    rows_parsed: rows.length,
+    qc_points_used: qcRowsX.length,
+    training_only: true,
+    metrics: {
+      exhaust_temp_rmse_before_c: roundN(calcRmse(measExh, beforeExh), 3),
+      exhaust_temp_rmse_after_c: roundN(calcRmse(measExh, afterExh), 3),
+      exhaust_temp_r2_after: roundN(calcR2(measExh, afterExh), 4),
+      hpp_pressure_rmse_before_bar: roundN(calcRmse(measP, beforeP), 2),
+      hpp_pressure_rmse_after_bar: roundN(calcRmse(measP, afterP), 2),
+      hpp_pressure_r2_after: roundN(calcR2(measP, afterP), 4),
+      moisture_rmse_before_pct: roundN(calcRmse(measQcX, beforeQcX), 3),
+      moisture_rmse_after_pct: roundN(calcRmse(measQcX, afterQcX), 3),
+      moisture_r2_after: roundN(calcR2(measQcX, afterQcX), 4),
+      outlet_temp_rmse_before_c: roundN(calcRmse(measQcTout, beforeQcTout), 3),
+      outlet_temp_rmse_after_c: roundN(calcRmse(measQcTout, afterQcTout), 3),
+    },
+    parameters,
+    fitted_params: fittedRounded,
+    series: {
+      minutes,
+      measured_exhaust_c: measExh.map((v) => roundN(v, 2)),
+      pred_exhaust_before_c: beforeExh.map((v) => roundN(v, 2)),
+      pred_exhaust_after_c: afterExh.map((v) => roundN(v, 2)),
+      qc_minutes: qcMinutes,
+      measured_qc_moisture_pct: measQcX.map((v) => roundN(v, 3)),
+      pred_moisture_before_pct: beforeAllX.map((v) => roundN(v, 3)),
+      pred_moisture_after_pct: afterAllX.map((v) => roundN(v, 3)),
+    },
+    calibrated_yaml: generateCalibratedYamlJs(profile, fittedRounded, dsName),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Complete Client-Side Simulator Runtime (V0.4 Stage-2 Automation Bridge)
 // ---------------------------------------------------------------------------
 
 class LocalSimulatorRuntime {
   constructor(configBundle) {
     this.configBundle = deepClone(configBundle);
-    this.profile = this.configBundle.factory_profile;
+    this.baseProfile = deepClone(this.configBundle.factory_profile);
+    this.profile = deepClone(this.baseProfile);
     this.scenarios = this.configBundle.scenarios;
     this.diagnosisCatalog = this.configBundle.diagnosis_catalog;
     this.rules = this.configBundle.assessment_rules;
     this.dtS = Number(this.profile.physical_constants?.base_dt_s ?? 1.0);
     this.TANK_DRAIN_TRAINING_SCALE = 12.6;
+    this.lastCalibrationResult = null;
+    this.isCalibrated = false;
+    this.calibratedDatasetName = null;
+    this.lastLabQcMoisturePct = 2.81;
+    this.lastLabQcCycle = 0;
+    this.copilotState = {};
 
     // Clock
     this.clock = {
@@ -582,6 +1247,12 @@ class LocalSimulatorRuntime {
   }
 
   _resetPhysics({ initialMode, initialOverrides, startupPreset, ambientTempC, standbyTankLevelPct }) {
+    this.profile = deepClone(this.baseProfile);
+    this.isCalibrated = false;
+    this.calibratedDatasetName = null;
+    this.lastLabQcMoisturePct = 2.81;
+    this.lastLabQcCycle = 0;
+
     const nom = this.profile.nominal_setpoints;
     const ft = this.profile.feed_train;
     const rec = this.profile.recovery_train;
@@ -2883,6 +3554,146 @@ class LocalSimulatorRuntime {
         stack_dampers_open: this.stackDampersOpen,
       },
     };
+    this._refreshCopilot();
+  }
+
+  _refreshCopilot() {
+    if (!this.pv) return;
+    const cycle = Math.floor((24 * 60 + this.clock.sim_time_s) / 1800);
+    if (cycle > this.lastLabQcCycle) {
+      this.lastLabQcCycle = cycle;
+      this.lastLabQcMoisturePct = roundN(Number(this.pv.powder_moisture_pct ?? 2.8), 2);
+    }
+
+    const sp = this.setpoints;
+    const recipe = this._activeRecipe();
+    const scale = Math.max(0.1, Number(this.capacityScale || 1));
+    const inProd = this.phase === 'PRODUCTION';
+    const xLive = Number(this.pv.powder_moisture_pct ?? 2.8);
+    const tOutLive = Number(this.pv.powder_outlet_temp_c ?? 32.51);
+    const unc = this.isCalibrated ? 0.06 : 0.16;
+    const labAgeMin = roundN(((24 * 60 + this.clock.sim_time_s) % 1800) / 60, 1);
+
+    const softSensor = {
+      moisture_pct: roundN(xLive, 2),
+      moisture_uncertainty_pct: unc,
+      last_lab_qc_moisture_pct: roundN(this.lastLabQcMoisturePct, 2),
+      lab_qc_age_min: labAgeMin,
+      outlet_temp_est_c: roundN(tOutLive, 2),
+    };
+
+    const targetOpt = roundN(Number(recipe.moisture_max_pct ?? 3.4) - 0.25, 2);
+    let risks = { nozzle_fouling_pct: 0, wall_wetting_pct: 0, bagfilter_plugging_pct: 0, energy_overdrying_pct: 0 };
+    if (inProd) {
+      const qNorm = Number(this.pv.feed_flow_kgh ?? 3000) / scale;
+      const nAct = Math.max(1, Number(this.pv.active_nozzles ?? 6));
+      const tsVal = Number(this.pv.feed_ts_pct ?? 48);
+      const hppCfg = this.profile.empirical_model.hpp_atomization;
+      const spec = this._getNozzleSpec(sp.nozzle_config);
+      const fVisc = Math.max(0.5, 1 + hppCfg.viscosity_ts_slope * (tsVal - hppCfg.ts_ref_pct));
+      const pClean = spec.k_nozzle * (qNorm / nAct) ** 2 * fVisc;
+      const pAct = Number(this.pv.hpp_pressure_bar ?? 180);
+      const nozRisk = this.pv.hpp_tripped ? 100 : clip(4 + Math.max(0, pAct - pClean) * 1.15 + Math.max(0, 92 - Number(this.pv.atomization_index ?? 100)) * 1.2, 0, 100);
+
+      const tExh = Number(this.pv.exhaust_temp_c ?? 85);
+      const rhExh = Number(this.pv.exhaust_rh_pct ?? 11.66);
+      const dpMargin = Number(this.pv.dewpoint_margin_c ?? 46.59);
+      const sfbDt = Number(this.pv.sfb_temp_diff_c ?? 5);
+      const wallRisk = clip(6 + Math.max(0, 83 - tExh) * 7.5 + Math.max(0, rhExh - 13) * 6 + Math.max(0, 38 - dpMargin) * 2.5 + Math.max(0, sfbDt - 7) * 5, 0, 100);
+
+      const bfCfg = this.profile.recovery_train.bag_filter;
+      const mAirBfNorm = (Number(this.pv.exhaust_air_flow_kgh ?? 42000) + Number(this.pv.vfb_air_flow_total_kgh ?? 11000)) / scale;
+      const bfClean = bfCfg.nominal_clean_dp_mbar * (Math.max(1000, mAirBfNorm) / bfCfg.nominal_air_flow_kgh) ** bfCfg.dp_flow_exp;
+      const bfRisk = clip(
+        8 + Math.max(0, Number(this.pv.bagfilter_dp_mbar ?? 0.9) - bfClean) * 32 + Math.max(0, 4.5 - Number(this.pv.bagfilter_pulse_air_bar ?? 5)) * 22 + Math.max(0, Number(this.pv.chamber_pressure_mbar ?? -1.2) + 0.4) * 35,
+        0,
+        100
+      );
+      const enRisk = clip(5 + Math.max(0, targetOpt - xLive) * 55 + Math.max(0, tExh - Number(sp.exhaust_temp_sp_c ?? 85) - 1.5) * 6.5, 0, 100);
+      risks = {
+        nozzle_fouling_pct: roundN(nozRisk, 1),
+        wall_wetting_pct: roundN(wallRisk, 1),
+        bagfilter_plugging_pct: roundN(bfRisk, 1),
+        energy_overdrying_pct: roundN(enRisk, 1),
+      };
+    }
+
+    let estSteamSav = 0;
+    let estHourlyCad = 0;
+    let estAnnualCad = 0;
+    if (inProd && !this.pv.hpp_tripped && xLive < targetOpt - 0.08) {
+      const gap = Math.min(1, targetOpt - xLive);
+      estSteamSav = roundN(clip(gap * 5.2, 0.8, 4.5), 2);
+      const pwdKgh = Number(this.quality?.powder_production_kgh ?? 1480 * scale);
+      const stmTph = (Number(this.quality?.heater_duty_total_kw ?? 1946 * scale) * 3.6) / Math.max(100, Number(this.profile.utilities?.steam_latent_heat_kj_kg ?? 2015));
+      estHourlyCad = roundN(stmTph * (estSteamSav / 100) * 58 + pwdKgh * (gap / 100) * 0.85 * 8.5, 2);
+      estAnnualCad = Math.round(estHourlyCad * 6500);
+    }
+
+    const advisories = [];
+    const addAdv = (severity, title_en, title_zh, detail_en, detail_zh, impact_en, impact_zh, suggested_action = null) => {
+      advisories.push({ id: `adv_${String(advisories.length + 1).padStart(2, '0')}`, severity, title_en, title_zh, detail_en, detail_zh, impact_en, impact_zh, suggested_action });
+    };
+
+    if (!inProd) {
+      addAdv('INFO', `Plant in ${this.phase} — Read-Only Startup Monitoring`, `当前处于 ${this.phase} 阶段 — 只读顺控监盘中`, 'Complete SOP startup sequences to enter Production and activate live moisture soft-sensor optimization.', '请按 SOP 顺控完成启机进入生产状态，随后自动激活实时水分软测量与节能优化建议。', 'Read-Only Standby', '只读待命', null);
+    } else {
+      if (this.pv.hpp_tripped || risks.nozzle_fouling_pct >= 35) {
+        const sev = this.pv.hpp_tripped || Number(this.pv.hpp_pressure_bar) >= 235 ? 'CRITICAL' : 'WARNING';
+        const nextNoz = sp.nozzle_config !== '7x_std' ? '7x_std' : '8x_std';
+        addAdv(sev, 'Nozzle Fouling / High HPP Pressure Detected', '检测到喷嘴堵塞 / 高压泵压力偏高', `HPP discharge is ${this.pv.hpp_pressure_bar} bar (Atomization Index ${this.pv.atomization_index}). Open a clean standby nozzle lance to relieve backpressure.`, `当前高压泵出口压力 ${this.pv.hpp_pressure_bar} bar（雾化指数 ${this.pv.atomization_index}）。建议开启备用喷枪（${nextNoz}）泄压。`, 'Prevents CA$8,500+ unplanned washout', '避免超压跳车与非计划洗塔损失', { type: 'nozzle', payload: { nozzle_config: nextNoz }, label_en: `Preview: Switch Nozzle → ${nextNoz}`, label_zh: `仿真预演：切换喷嘴至 ${nextNoz}` });
+      }
+      if (risks.bagfilter_plugging_pct >= 35) {
+        const sev = Number(this.pv.chamber_pressure_mbar) >= -0.2 || Number(this.pv.bagfilter_dp_mbar) >= 2.5 ? 'CRITICAL' : 'WARNING';
+        addAdv(sev, 'Bag Filter Blinding & Chamber Vacuum Loss', '布袋除尘器压差飙升 / 主塔微负压丧失风险', `BF ΔP is ${this.pv.bagfilter_dp_mbar} mbar with Pulse Air ${this.pv.bagfilter_pulse_air_bar} bar (Chamber P = ${this.pv.chamber_pressure_mbar} mbar). Enable Pulse-Jet Boost immediately.`, `布袋压差已达 ${this.pv.bagfilter_dp_mbar} mbar，反吹气压 ${this.pv.bagfilter_pulse_air_bar} bar。建议立即开启布袋脉冲强吹。`, 'Restores safe negative draft (-1.2 mbar)', '恢复主塔安全微负压（-1.2 mbar）', { type: 'pulse_boost', payload: { enabled: true }, label_en: 'Preview: Enable BF Pulse Boost', label_zh: '仿真预演：开启布袋强吹' });
+      }
+      if (Number(this.pv.active_tank_level_pct ?? 60) <= 28) {
+        addAdv(Number(this.pv.active_tank_level_pct) <= 16 ? 'CRITICAL' : 'WARNING', 'Active Balance Tank Depleting — Prepare Online Feed Shift', '运行平衡罐液位下降 — 建议执行在线切罐准备', `Active tank level is ${this.pv.active_tank_level_pct}%. Run FEED_SHIFT_INITIAL → FEED_SHIFT_ON before LOLO (6%) trip.`, `当前运行平衡罐液位 ${this.pv.active_tank_level_pct}%。请尽快执行在线切罐准备与切罐。`, 'Avoids involuntary Product-Off', '避免断料触发非计划停料切水', { type: 'sequence', payload: { sequence: 'FEED_SHIFT_INITIAL' }, label_en: 'Preview: Start FEED_SHIFT_INITIAL', label_zh: '仿真预演：启动切罐准备' });
+      }
+      if (Number(this.pv.hpp_lube_oil_pressure_bar ?? 3.5) <= 2.3) {
+        addAdv(Number(this.pv.hpp_lube_oil_pressure_bar) <= 1.75 ? 'CRITICAL' : 'WARNING', 'Active HPP Lube Oil Low — Execute Bumpless Swap HPP', '运行高压泵润滑油压低 — 建议执行无扰动在线切泵', `Active HPP lube oil dropped to ${this.pv.hpp_lube_oil_pressure_bar} bar. Initiate SWAP_HPP cleanly.`, `运行高压泵润滑油压降至 ${this.pv.hpp_lube_oil_pressure_bar} bar，建议启动在线切泵（SWAP_HPP）。`, 'Protects HPP crankshaft & prevents trip', '保护高压泵曲轴并避免低油压跳车', { type: 'sequence', payload: { sequence: 'SWAP_HPP' }, label_en: 'Preview: Start SWAP_HPP', label_zh: '仿真预演：启动在线切泵' });
+      }
+      if (risks.wall_wetting_pct >= 35 || xLive > Number(recipe.moisture_max_pct ?? 3.4)) {
+        const sev = Number(this.pv.exhaust_temp_c) <= 77 || xLive > Number(recipe.moisture_max_pct ?? 3.4) + 0.4 ? 'CRITICAL' : 'WARNING';
+        const sug = this.controlMode === 'MANUAL'
+          ? { type: 'mode', payload: { mode: 'AUTO' }, label_en: 'Preview: Switch to AUTO T_exh Control', label_zh: '仿真预演：切至排风温控 AUTO 模式' }
+          : { type: 'setpoints', payload: { feed_flow_kgh: Math.max(1800, Math.round(sp.feed_flow_kgh - 250)) }, label_en: `Preview: Trim Feed SP → ${Math.max(1800, Math.round(sp.feed_flow_kgh - 250))} kg/h`, label_zh: `仿真预演：下调进料 SP 至 ${Math.max(1800, Math.round(sp.feed_flow_kgh - 250))} kg/h` };
+        addAdv(sev, 'Chamber Wetting / High Moisture Risk', '主塔粘壁 / 成品水分偏高风险', `Exhaust Temp is ${this.pv.exhaust_temp_c}°C and Soft Sensor Moisture is ${xLive.toFixed(2)}% (Spec max ${recipe.moisture_max_pct}%).`, `排风温度 ${this.pv.exhaust_temp_c}°C，软测量水分 ${xLive.toFixed(2)}%（上限 ${recipe.moisture_max_pct}%）。`, 'Prevents wall buildup & off-spec rework', '防止塔壁结垢粘壁与不合格返工', sug);
+      }
+      if (tOutLive > Number(recipe.max_outlet_temp_c ?? 38) || Number(this.pv.vfb_air_flow_total_kgh ?? 11000) / scale < 8800) {
+        const newVfb = Math.min(16000, Math.round(sp.vfb_air_flow_total_kgh + 2000));
+        addAdv('WARNING', 'VFB Cooling / Fluidization Deficit', 'VFB 流化风量不足 / 出粉温度偏高', `Powder outlet temp is ${tOutLive.toFixed(1)}°C (Max ${recipe.max_outlet_temp_c}°C). Increase VFB air flow to restore Zone-D cooling.`, `出粉温度达 ${tOutLive.toFixed(1)}°C（上限 ${recipe.max_outlet_temp_c}°C），建议提高 VFB 总风量。`, 'Prevents silo caking & fat oxidation', '防止粉体热结块与脂肪氧化', { type: 'setpoints', payload: { vfb_air_flow_total_kgh: newVfb }, label_en: `Preview: Raise VFB Flow → ${newVfb} kg/h`, label_zh: `仿真预演：提高 VFB 风量至 ${newVfb} kg/h` });
+      }
+      if (estHourlyCad > 5 && !advisories.some((a) => a.severity === 'CRITICAL')) {
+        const newQ = Math.min(4000, Math.round(sp.feed_flow_kgh + 120));
+        addAdv('OPTIMIZE', `Over-Drying Detected — Save ~CA$${estAnnualCad.toLocaleString()}/yr`, `检测到轻微过干燥 — 预计年节省 ~CA$${estAnnualCad.toLocaleString()}`, `Soft Sensor moisture is ${xLive.toFixed(2)}% vs optimal target ${targetOpt.toFixed(2)}%. Gently raising Feed Flow saves ~${estSteamSav.toFixed(1)}% steam + moisture yield.`, `软测量水分 ${xLive.toFixed(2)}% 低于最优目标 ${targetOpt.toFixed(2)}%，微增进料量可节汽约 ${estSteamSav.toFixed(1)}% 并提升产率。`, `+CA$${estHourlyCad.toFixed(1)}/hr · ~${estSteamSav.toFixed(1)}% Steam Saving`, `+CA$${estHourlyCad.toFixed(1)}/小时 · 节汽约 ${estSteamSav.toFixed(1)}%`, { type: 'setpoints', payload: { feed_flow_kgh: newQ }, label_en: `Preview: Trim Feed SP → ${newQ} kg/h`, label_zh: `仿真预演：微增进料 SP 至 ${newQ} kg/h` });
+      }
+      if (!advisories.length) {
+        addAdv('INFO', 'Process Optimal — Continuous Read-Only Monitoring', '当前工艺平稳 — 持续只读监测中', `Soft Sensor moisture (${xLive.toFixed(2)}% ±${unc.toFixed(2)}%), Chamber Vacuum (${this.pv.chamber_pressure_mbar} mbar), and BF ΔP (${this.pv.bagfilter_dp_mbar} mbar) are optimal.`, `软测量水分（${xLive.toFixed(2)}% ±${unc.toFixed(2)}%）、主塔微负压及布袋压差均处于理想区间。`, 'On-Spec & Energy Balanced', '水分达标且能耗均衡', null);
+      }
+    }
+
+    this.copilotState = {
+      mode: 'READ_ONLY_ADVISORY',
+      plc_write_enabled: false,
+      calibrated: this.isCalibrated,
+      calibrated_dataset_name: this.calibratedDatasetName,
+      soft_sensor: softSensor,
+      risks,
+      optimization: {
+        target_moisture_opt_pct: targetOpt,
+        est_steam_saving_pct: estSteamSav,
+        est_annual_savings_cad: estAnnualCad,
+        est_hourly_savings_cad: estHourlyCad,
+      },
+      advisories,
+      opcua_connector: {
+        status: 'SIMULATED_READ_ONLY',
+        endpoint_template: OPCUA_ENDPOINT_TEMPLATE,
+        access_mode: 'READ_ONLY',
+        mapped_tags_count: OPCUA_TAG_MAP.length,
+      },
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -3958,6 +4769,48 @@ class LocalSimulatorRuntime {
     return this.getStateSnapshot();
   }
 
+  runCalibration(payload = {}) {
+    const res = runCalibrationJs(this.baseProfile, payload || {});
+    this.lastCalibrationResult = res;
+    const m = res.metrics;
+    this._logEvent(
+      'SYSTEM',
+      'CALIBRATION_COMPLETED',
+      `Auto-Calibration completed (${res.dataset_name}): Moisture RMSE ${m.moisture_rmse_before_pct}→${m.moisture_rmse_after_pct}%, Exhaust RMSE ${m.exhaust_temp_rmse_before_c}→${m.exhaust_temp_rmse_after_c}°C`,
+      `历史数据自动标定完成（${res.dataset_name}）：水分 RMSE ${m.moisture_rmse_before_pct}→${m.moisture_rmse_after_pct}%，排风 RMSE ${m.exhaust_temp_rmse_before_c}→${m.exhaust_temp_rmse_after_c}°C`,
+      { dataset_name: res.dataset_name, metrics: m }
+    );
+    return deepClone(res);
+  }
+
+  applyCalibratedParams(fittedParams, datasetName = '') {
+    const fp = fittedParams || {};
+    if (fp.k_nozzle != null) {
+      const baseK = Number(this.baseProfile.nozzle_configs['6x_std'].k_nozzle);
+      const ratio = clip(Number(fp.k_nozzle), 0.0003, 0.0016) / Math.max(1e-9, baseK);
+      for (const [k, spec] of Object.entries(this.baseProfile.nozzle_configs)) {
+        this.profile.nozzle_configs[k].k_nozzle = roundN(Number(spec.k_nozzle) * ratio, 6);
+      }
+    }
+    const em = this.profile.empirical_model;
+    if (fp.chamber_ua_loss_kw_k != null) em.chamber_ua_loss_kw_k = clip(Number(fp.chamber_ua_loss_kw_k), 0.15, 3.5);
+    if (fp.stage1_x_ref_pct != null) em.stage1_chamber_moisture.x_ref_pct = clip(Number(fp.stage1_x_ref_pct), 5.0, 12.0);
+    if (fp.stage1_k_texh != null) em.stage1_chamber_moisture.k_texh = clip(Number(fp.stage1_k_texh), -0.55, -0.05);
+    if (fp.stage2_dx_nom_pct != null) em.stage2_sfb.dx_nom_pct = clip(Number(fp.stage2_dx_nom_pct), 1.5, 5.5);
+    if (fp.vfb_z3_cooling_ntu != null) em.stage3_vfb.zone3_cooling.cooling_ntu_nom = clip(Number(fp.vfb_z3_cooling_ntu), 0.4, 3.0);
+
+    const ds = (datasetName || this.lastCalibrationResult?.dataset_name || 'Calibrated Plant Profile').trim();
+    this.isCalibrated = true;
+    this.calibratedDatasetName = ds;
+    if (!this.lastCalibrationResult) {
+      const cur = getBaselineCalibParams(this.profile);
+      this.lastCalibrationResult = { dataset_name: ds, fitted_params: cur, calibrated_yaml: generateCalibratedYamlJs(this.baseProfile, cur, ds) };
+    }
+    this._refreshCopilot();
+    this._logEvent('SYSTEM', 'CALIBRATION_APPLIED', `Calibrated plant model applied live (${ds}). Soft Sensor uncertainty ±0.06%.`, `已在线加载标定后的机理参数（${ds}），软测量置信区间收窄至 ±0.06%。`, { dataset_name: ds });
+    return this.getStateSnapshot();
+  }
+
   // -------------------------------------------------------------------------
   // State Snapshot & Queries
   // -------------------------------------------------------------------------
@@ -4022,6 +4875,7 @@ class LocalSimulatorRuntime {
       instructor: {
         active_faults: { ...this.instructorFaults },
       },
+      copilot: deepClone(this.copilotState),
       air_train: deepClone(this.airTrainState),
       feed_train: deepClone(this.feedTrainState),
       chamber_sfb: deepClone(this.chamberSfbState),
@@ -4284,6 +5138,69 @@ export class ScadaClient {
     const snap = this.runtime.triggerAlarmTest();
     this._emitState(snap);
     return snap;
+  }
+
+  // ---- V0.4 Stage-2 Automation Bridge Methods (Calibration, Soft Sensor & OPC UA) ----
+  async getCalibrationSamples() {
+    const samples = Object.values(CALIB_SAMPLE_DATASETS).map((m) => ({
+      id: m.id,
+      name_en: m.name_en,
+      name_zh: m.name_zh,
+      description_en: m.description_en,
+      description_zh: m.description_zh,
+      rows: m.rows,
+      capacity_tph: m.capacity_tph,
+      recipe_id: m.recipe_id,
+    }));
+    return { samples, csv_columns: [...CALIB_CSV_COLUMNS] };
+  }
+
+  _makeDownloadUrl(content, mime) {
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const url = URL.createObjectURL(new Blob([content], { type: mime }));
+      this._blobUrls.push(url);
+      return url;
+    }
+    return `data:${mime},${encodeURIComponent(content)}`;
+  }
+
+  getSampleCsvUrl(sampleId = 'ontario_1500_if') {
+    const csv = buildSampleCsvJs(sampleId, this.runtime.baseProfile);
+    return this._makeDownloadUrl(csv, 'text/csv;charset=utf-8');
+  }
+
+  async runCalibration(payload = {}) {
+    const res = this.runtime.runCalibration(payload);
+    this._emitState(this.runtime.getStateSnapshot());
+    return res;
+  }
+
+  async applyCalibration(fittedParamsOrPayload, datasetName = '') {
+    let fitted = fittedParamsOrPayload;
+    let dsName = datasetName;
+    if (fittedParamsOrPayload && typeof fittedParamsOrPayload === 'object' && 'fitted_params' in fittedParamsOrPayload) {
+      fitted = fittedParamsOrPayload.fitted_params;
+      dsName = fittedParamsOrPayload.dataset_name || datasetName;
+    }
+    const snap = this.runtime.applyCalibratedParams(fitted, dsName);
+    this._emitState(snap);
+    return snap;
+  }
+
+  getCalibratedYamlUrl() {
+    const yamlText =
+      this.runtime.lastCalibrationResult?.calibrated_yaml ||
+      generateCalibratedYamlJs(this.runtime.baseProfile, getBaselineCalibParams(this.runtime.profile), this.runtime.calibratedDatasetName || 'Generic MSD Baseline');
+    return this._makeDownloadUrl(yamlText, 'text/yaml;charset=utf-8');
+  }
+
+  async getOpcuaTags() {
+    return {
+      access_mode: 'READ_ONLY',
+      plc_write_enabled: false,
+      endpoint_template: OPCUA_ENDPOINT_TEMPLATE,
+      tags: OPCUA_TAG_MAP.map((t) => ({ ...t })),
+    };
   }
 
   // ---- Trends, Alarms, Events, Training & Report Exports ----

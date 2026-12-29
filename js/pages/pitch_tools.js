@@ -363,7 +363,7 @@ export class ArchitectureModal {
           .join('')}
       </div>
       <div class="drawer-footer">
-        <span class="mono" style="font-size:11px;color:var(--text-muted)">MSD Simulator V0.3 Pitch Edition · 100% Offline</span>
+        <span class="mono" style="font-size:11px;color:var(--text-muted)">MSD Simulator V0.4 · Stage-2 Copilot · 100% Offline</span>
         <button id="arch-close-foot" class="btn btn-sm btn-primary">${escapeHtml(t('common.close'))}</button>
       </div>
     `;
