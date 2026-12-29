@@ -1,17 +1,52 @@
 /**
  * Bilingual SCADA I18n Dictionary (ZH primary + EN toggle) & formatting helpers.
- * V0.2 Full-Plant 7-Page Industrial SCADA HMI — 100% bilingual coverage.
+ * V0.3 Pitch Edition — 100% bilingual coverage with strict ZH == EN key parity.
  */
 
 const DICT = {
   zh: {
-    'app.title': '通用全厂级喷雾干燥仿真系统 (MSD V0.2)',
-    'app.training_badge': 'TRAINING ONLY · 教学仿真模型',
+    'app.title': '喷雾干燥模拟器 V0.3',
+    'app.training_badge': 'TRAINING ONLY · 教学',
     'clock.play': '运行',
     'clock.pause': '暂停',
     'clock.step_tip': '单步推进 +1s',
     'clock.restore': '恢复初始',
     'clock.reset': '稳态重置',
+
+    // Header V0.3 Pitch Controls
+    'hdr.theme_dark': '暗黑控制室',
+    'hdr.theme_classic': '经典亮色',
+    'hdr.pitch_tour': '🎯 演示引导',
+    'hdr.instructor': '👨‍🏫 教员台',
+    'hdr.architecture': '🔒 架构说明',
+
+    // Utilities & Scale Bar
+    'util.recipe': '产品配方',
+    'util.tower': '塔型产能',
+    'util.soft_h2o': '软化水',
+    'util.ro_h2o': 'RO纯水',
+    'util.hp_steam': '高压蒸汽',
+    'util.lp_steam': '低压蒸汽',
+    'util.comp_air': '压缩空气',
+    'util.chw': '冰水',
+    'util.cost_label': '返工/失误成本',
+    'util.recipe_changed': '已切换配方：{name}',
+    'util.tower_changed': '已切换干燥塔规模：{name}',
+
+    // Recipes & Towers
+    'recipe.infant_formula': '婴配乳粉 (48% TS)',
+    'recipe.whole_milk': '全脂乳粉 (50% TS)',
+    'recipe.skim_milk': '脱脂乳粉 (46% TS)',
+    'tower.msd_1500': '1.5 t/h MSD 基准',
+    'tower.msd_3000': '3.0 t/h 大型乳粉塔',
+    'tower.msd_5000': '5.0 t/h 旗舰婴配塔',
+
+    // Global Bottom Alarm Strip
+    'bar.normal': '全厂运行正常 — 0 条活动报警',
+    'bar.ack_btn': '错误确认 (Ack)',
+    'bar.test_btn': '报警测试',
+    'bar.goto_alarms': '06 报警日志',
+    'bar.test_ok': '已执行声光报警测试 (Alarm Test)',
 
     // 7-Page Navigation
     'nav.overview': '主塔与收粉流程',
@@ -42,6 +77,9 @@ const DICT = {
     'common.running': '运行中',
     'common.stopped': '停止',
     'common.standby': '备用',
+    'common.idle': '空闲',
+    'common.in_use': '运行中',
+    'common.collecting': '回收中',
     'common.active': '运行',
     'common.tripped': '已跳车',
     'common.open': '开',
@@ -72,7 +110,7 @@ const DICT = {
     'drawer.no_unit_alarms': '该设备单元运行正常，无活动报警。',
 
     // Equipment names
-    'eq.feed_system': '双平衡罐与预热供料系统',
+    'eq.feed_system': '三罐供料与双板换系统 (TK-201/202/203)',
     'eq.hpp': '双高压均质泵 (HPP-1 / HPP-2)',
     'eq.nozzle_bank': '双路 8 枪压力喷嘴组',
     'eq.main_chamber': '主喷雾干燥塔 (DR-01)',
@@ -80,12 +118,12 @@ const DICT = {
     'eq.vfb': '外部四段振动流化床 (VFB-401)',
     'eq.cyclone': '五联旋风分离器 (CY-1..5)',
     'eq.fines_return': '三路细粉气力回流 (A/B/C线)',
-    'eq.bag_filter': '布袋除尘器与排风烟囱 (BF-01)',
+    'eq.bag_filter': '布袋除尘器、返工料斗与烟囱 (BF-01)',
     'eq.air_handling': '风机房与主热风系统 (AHU)',
     'eq.powder_outlet': '双振动筛与出粉包装口 (PO-01)',
 
     // Page 01: Overview P&ID
-    'ov.pid_title': 'MSD 主塔、四段 VFB、五旋风与布袋除尘总工艺流程 (P&ID) — 点击任意设备查看详情，点击顶部双高压泵切换至进料流程',
+    'ov.pid_title': 'MSD 主塔、四段 VFB、五旋风与布袋除尘总工艺流程 (P&ID) — 点击任意设备查看详情，点击双高压泵或平衡罐跳转进料页',
     'ov.leg_hot_air': '主热风/流化热风',
     'ov.leg_cool_air': '冷风/保护风/CW',
     'ov.leg_exhaust': '湿排风/尾气',
@@ -104,7 +142,7 @@ const DICT = {
     'ov.ext_cip': 'CIP 原位清洗站',
 
     // Page 02: Feed & HPP Train P&ID
-    'ft.pid_title': '双平衡罐、双板式预热器 (HPEX)、双联过滤器、双高压泵 (HPP) 与双路 8 枪喷嘴流程 — 点击任意喷嘴枪阀 (#1–#8) 实时开关',
+    'ft.pid_title': '三平衡/回收罐 (TK-201/202/203)、双 HPEX、双联过滤器、双高压泵与双路 8 枪喷嘴 — 点击喷枪 (#1–#8) 实时开关',
     'ft.leg_concentrate': '浓奶料液',
     'ft.leg_water': '工艺水/热媒水 (WS)',
     'ft.leg_cip': 'CIP 清洗管路',
@@ -114,8 +152,12 @@ const DICT = {
     'ft.active_train': '当前运行主路线',
     'ft.active_tank': '运行平衡罐',
     'ft.active_hpp': '运行高压泵',
-    'ft.feed_medium': '当前介质',
+    'ft.feed_medium': '当前介质 / 批次累计',
     'ft.open_lances': '开启喷嘴枪数',
+    'ft.batch_tons': '批次累计进料',
+    'ft.cip_bar_title': 'CIP 原位清洗程序联锁矩阵 (仅冷态停机解锁 FREE)',
+    'ft.cip_cold_free': '就绪 (冷态)',
+    'ft.cip_interlock': '生产联锁 INTLOCK',
     'ft.lance_toggled': '喷嘴 {line} 号线 #{lance} 枪已{state}',
     'ft.seq_started': '已启动顺控：{seq}',
     'ft.seq_blocked': '顺控联锁禁止：{reason}',
@@ -180,7 +222,7 @@ const DICT = {
     'ctrl.fines_mid': '主塔中 (MID)',
     'ctrl.fines_vfb': '切至 VFB',
     'ctrl.grp_feed': '1. 进料、高压泵与雾化系统 (Feed / HPP / Nozzles)',
-    'ctrl.grp_main': '2. 主热风、乾燥塔与微负压 (Main Air / Chamber Vacuum)',
+    'ctrl.grp_main': '2. 主热风、干燥塔与微负压 (Main Air / Chamber Vacuum)',
     'ctrl.grp_sfb': '3. 内置静态流化床 (SFB — Stage 2)',
     'ctrl.grp_vfb': '4. 外部四段振动流化床 (VFB A+B / C / D — Stage 3)',
     'ctrl.grp_recovery': '5. 布袋除尘器脉冲反吹控制 (Bag Filter Pulse-Jet)',
@@ -257,12 +299,20 @@ const DICT = {
     'tr.no_data': '等待仿真采样数据… 请点击顶部“运行”启动时钟。',
     'tr.sim_time': '仿真时间',
 
-    // Page 05: Quality & Balance
-    'q.disclaimer': 'TRAINING ONLY — V0.2 教学仿真合成工艺模型：质量、热回收与热质衡算数据基于通用机理与经验公式，不代表特定真实工厂配方标定值。',
+    // Page 05: Quality, Balance & Economics
+    'q.disclaimer': 'TRAINING ONLY — V0.3 教学仿真合成工艺模型：质量、热回收、经济性与热质衡算数据基于通用机理与经验公式，不代表特定真实工厂配方标定值。',
     'q.final_moisture': '最终模拟粉末水分 (Simulated Moisture)',
     'q.outlet_temp': '最终出粉温度 (Powder Outlet Temp)',
     'q.cum_prod': '累计出粉产量与蒸发量',
     'q.spec_range': '目标规格带',
+    'q.econ_title': '实时生产经济性与误操作代价评估 (Cost of Mistake — TRAINING ONLY)',
+    'q.econ_pitch': '零成本虚拟试错：一次真实干燥塔超压跳车或湿壁粘塔洗塔事故代价高达 ¥35,000–¥45,000+，本平台在虚拟环境中完整量化每一次误操作成本。',
+    'q.econ_onspec': '合格成品产量与产值',
+    'q.econ_rework': '超标返工粉量与返工折损',
+    'q.econ_energy': '估算蒸汽与电力能耗成本',
+    'q.econ_penalty': '非计划跳车 / 粘壁洗塔罚损',
+    'q.econ_total_mistake': '累计可避免失误总成本',
+    'q.econ_events': '跳车 {trips} 次 · 湿壁 {wet} 次',
     'q.mass_balance': '实时物料衡算 (Mass Balance Conservation)',
     'q.heat_balance': '热回收 / 蒸汽热负荷与排风湿空气状态',
     'q.sfb_bf_health': 'SFB 床层温差与布袋除尘器防结露状态',
@@ -332,7 +382,7 @@ const DICT = {
     'alm.cat_scenario': '场景 SCENARIO',
     'alm.cat_system': '系统 SYSTEM',
 
-    // Page 07: Training & Assessment
+    // Page 07: Training, Radar & Certification History
     'trn.select_title': '全厂培训与考核场景库 (稳态沙盒 / 冷态SOP开机 / Case 01–07)',
     'trn.operator_name': '学员姓名',
     'trn.init_feed': '初始进料 SP (可选)',
@@ -355,9 +405,9 @@ const DICT = {
     'trn.diag_attempts': '已提交次数',
     'trn.diag_last': '当前已选诊断',
     'trn.report_title': '考核评估报告 (Competency Assessment Report)',
-    'trn.no_report': '暂无考核评估报告。请选择 Case 01–07 开始考核，完成后将在此展示 100 分制五维评分报告。',
+    'trn.no_report': '暂无考核评估报告。请选择 Case 01–07 开始考核，完成后将在此展示 100 分制五维评分报告与能力雷达图。',
     'trn.past_reports': '历史报告',
-    'trn.export_html': '导出 HTML',
+    'trn.export_html': '导出 GMP 签字报告 (HTML)',
     'trn.export_json': '导出 JSON',
     'trn.export_md': '导出 Markdown',
     'trn.m_reaction': '首次有效响应',
@@ -370,20 +420,118 @@ const DICT = {
     'trn.no_wrong': '无高危误操作记录，操作方向准确。',
     'trn.reco_title': '针对性改进与培训建议 (Coaching Recommendations)',
     'trn.timeline_title': '考核期操作时间轴 (Operator Action Timeline)',
+    'trn.radar_title': '五维能力雷达图',
+    'trn.radar_d1': '异常识别',
+    'trn.radar_d2': '措施选择',
+    'trn.radar_d3': '参数恢复',
+    'trn.radar_d4': '响应速度',
+    'trn.radar_d5': '生产稳定',
+    'trn.hist_title': '学员考核档案与岗位认证等级 (Local Certification Ledger)',
+    'trn.hist_clear': '清空档案',
+    'trn.hist_empty': '尚无本地考核记录。完成任意案例评分后将自动记入能力认证档案。',
+    'trn.hist_time': '完成时间',
+    'trn.hist_op': '学员',
+    'trn.hist_case': '考核场景',
+    'trn.hist_score': '得分',
+    'trn.hist_grade': '等级',
+    'trn.cert_l1': 'Level 1 见习学员 (Trainee)',
+    'trn.cert_l2': 'Level 2 班组上岗合格 (Shift Qualified)',
+    'trn.cert_l3': 'Level 3 高级主操认证 (Senior Operator)',
     'trn.diff_sandbox': '自由沙盒',
     'trn.diff_guided': 'SOP 引导',
     'trn.diff_beginner': '初级',
     'trn.diff_intermediate': '中级',
     'trn.diff_advanced': '高级',
+
+    // V0.3 Instructor Live Fault Console
+    'inst.title': '教员实时故障注入控制台 (Instructor Console)',
+    'inst.sub': '在任意稳态或演练过程中实时注入单点或复合工艺异常，即时考核操作员临场处置能力。',
+    'inst.active_badge': '{n} 项活动故障',
+    'inst.apply': '注入 / 更新故障',
+    'inst.clear': '一键清除全部故障',
+    'inst.applied_toast': '教员故障注入已生效',
+    'inst.cleared_toast': '已清除全部教员注入故障',
+    'inst.f_feed_ts_offset': '进料固含量偏差 (TS% Offset)',
+    'inst.f_feed_flow_bias': '进料流量偏置 (Feed Flow Bias)',
+    'inst.f_main_air_temp_offset': '主蒸汽/进风温跌落 (Main Air Temp)',
+    'inst.f_vfb_air_flow_offset': 'VFB 流化风量衰减 (VFB Air Offset)',
+    'inst.f_nozzle_clog_severity': '喷嘴堵塞系数 (Nozzle Clog)',
+    'inst.f_bagfilter_fouling_dp': '布袋糊袋压差增量 (BF Fouling ΔP)',
+    'inst.f_bagfilter_pulse_air_offset': '脉冲反吹失压 (Pulse Air Drop)',
+    'inst.f_tank_inflow_cut': '运行平衡罐断料 (Tank Inflow Cut)',
+    'inst.f_hpp_lube_oil_drop': '高压泵润滑油压跌落 (HPP Lube Drop)',
+
+    // V0.3 3-Minute Guided Pitch Tour
+    'pitch.title': '3 分钟客户高光演示引导',
+    'pitch.step_counter': '步骤 {cur} / {tot}',
+    'pitch.prev': '← 上一步',
+    'pitch.next': '下一步 →',
+    'pitch.stage': '⚡ 一键编排本步场景',
+    'pitch.staged_toast': '已自动编排演示步骤 {n}',
+    'pitch.s1_title': '1. 全厂数字孪生与严密热质衡算',
+    'pitch.s1_body': '展示 42+ 全厂设备实时机理仿真（主塔、SFB、四段 VFB、五旋风、布袋与公用工程），物料衡算误差 0.0000 kg/h。点击顶部可即时切换配方 (46–50% TS)、塔型产能 (1.5–5.0 t/h) 以及暗黑 ISA-101 / 经典 WinCC 亮色主题。',
+    'pitch.s2_title': '2. 教员实时注故障 + 误操作成本量化',
+    'pitch.s2_body': '以 10× 倍速运行并注入 20% 喷嘴堵塞故障！现场见证高压泵压飙升、雾化指数暴跌、底部常驻报警条闪烁、以及顶部与第 05 页实时累计的 ¥ 返工/洗塔经济代价。',
+    'pitch.s3_title': '3. 双路进料、16 支喷枪与 CIP 联锁',
+    'pitch.s3_body': '切换至 02 进料与双高压泵流程：展示 TK-201/202/203 三罐体系、双板换与双高压泵；现场点击任意喷嘴枪阀 (#1–#8) 实时卸压，演示在线切罐 (Feed Shift)、无扰切泵 (Swap HPP) 与 6 路 CIP 联锁。',
+    'pitch.s4_title': '4. 100 分制能力雷达图与 GMP 签字闭环',
+    'pitch.s4_body': '自动清除故障并跳转至 07 培训与考核评估：展示 9 大标准案例（含冬季冷态 SOP 开机）、五维能力雷达图、学员认证档案等级，以及一键导出的可打印 GMP 培训签字报告！',
+
+    // V0.3 Architecture & Roadmap Modal
+    'arch.title': '离线私有化部署架构与 V1.0 路线图',
+    'arch.badge': '100% 离线运行 · 零云端依赖 · TRAINING ONLY',
+    'arch.p1_t': '1. 100% 本地离线 / 厂区私有化部署',
+    'arch.p1_b': '纯 Python FastAPI 机理内核 + 零 CDN 原生 HTML5/SVG/Canvas 前端，单机或工厂内网离线运行，无任何外部网络请求，彻底保障配方与工艺数据主权安全。',
+    'arch.p2_t': '2. 全 YAML 驱动的多厂区/多塔型平台',
+    'arch.p2_b': '所有设备特性、报警限值、配方规格、产能倍率 (1.5/3.0/5.0 t/h) 与考核评分细则均由配置文件驱动，无需重写代码即可快速适配新干燥塔项目。',
+    'arch.p3_t': '3. 第一性原理 + SOP 顺序控制保真度',
+    'arch.p3_b': '严格守恒的质量与湿空气焓湿衡算结合滞后惯性动力学、14 步开机/切换/停机顺控联锁、18 路报警与实时误操作经济代价核算。',
+    'arch.p4_t': '4. 教学免责声明与 V1.0 工业孪生演进',
+    'arch.p4_b': '当前 V0.3 为 TRAINING ONLY 通用教学合成模型（未针对单一真实配方标定）；V1.0 可选扩展 OPC-UA 历史数据对标标定、Wet Mix / 蒸发器 / 包装联调与厂级 LMS 集成。',
   },
   en: {
-    'app.title': 'Generic Full-Plant MSD Spray Dryer Simulator (V0.2)',
-    'app.training_badge': 'TRAINING ONLY · SYNTHETIC MODEL',
+    'app.title': 'MSD Spray Dryer V0.3',
+    'app.training_badge': 'TRAINING ONLY',
     'clock.play': 'Run',
     'clock.pause': 'Pause',
     'clock.step_tip': 'Single Step +1s',
     'clock.restore': 'Restore Init',
     'clock.reset': 'Reset Nominal',
+
+    // Header V0.3 Pitch Controls
+    'hdr.theme_dark': 'Dark ISA-101',
+    'hdr.theme_classic': 'Classic Light',
+    'hdr.pitch_tour': '🎯 Pitch Tour',
+    'hdr.instructor': '👨‍🏫 Instructor',
+    'hdr.architecture': '🔒 Architecture',
+
+    // Utilities & Scale Bar
+    'util.recipe': 'Recipe',
+    'util.tower': 'Tower Scale',
+    'util.soft_h2o': 'Soft H₂O',
+    'util.ro_h2o': 'RO H₂O',
+    'util.hp_steam': 'HP Steam',
+    'util.lp_steam': 'LP Steam',
+    'util.comp_air': 'Comp. Air',
+    'util.chw': 'Chilled H₂O',
+    'util.cost_label': 'Rework/Loss',
+    'util.recipe_changed': 'Recipe switched: {name}',
+    'util.tower_changed': 'Tower capacity scaled: {name}',
+
+    // Recipes & Towers
+    'recipe.infant_formula': 'Infant Formula (48% TS)',
+    'recipe.whole_milk': 'Whole Milk (50% TS)',
+    'recipe.skim_milk': 'Skim Milk (46% TS)',
+    'tower.msd_1500': '1.5 t/h MSD Baseline',
+    'tower.msd_3000': '3.0 t/h Large Dairy',
+    'tower.msd_5000': '5.0 t/h Flagship Tower',
+
+    // Global Bottom Alarm Strip
+    'bar.normal': 'System Normal — 0 Active Alarms',
+    'bar.ack_btn': 'Ack Alarm',
+    'bar.test_btn': 'Alarm Test',
+    'bar.goto_alarms': '06 Alarms',
+    'bar.test_ok': 'Audible/Visual Alarm Test triggered',
 
     // 7-Page Navigation
     'nav.overview': 'Dryer & Recovery',
@@ -414,6 +562,9 @@ const DICT = {
     'common.running': 'RUNNING',
     'common.stopped': 'STOPPED',
     'common.standby': 'STANDBY',
+    'common.idle': 'IDLE',
+    'common.in_use': 'IN_USE',
+    'common.collecting': 'COLLECTING',
     'common.active': 'ACTIVE',
     'common.tripped': 'TRIPPED',
     'common.open': 'OPEN',
@@ -444,7 +595,7 @@ const DICT = {
     'drawer.no_unit_alarms': 'No active alarms on this equipment unit.',
 
     // Equipment names
-    'eq.feed_system': 'Dual Balance Tanks & HPEX Feed Train',
+    'eq.feed_system': '3-Tank Feed & Dual HPEX Train (TK-201/202/203)',
     'eq.hpp': 'Dual High-Pressure Pumps (HPP-1 / HPP-2)',
     'eq.nozzle_bank': 'Dual 8-Lance Pressure Nozzle Manifolds',
     'eq.main_chamber': 'Main Drying Chamber (DR-01)',
@@ -452,12 +603,12 @@ const DICT = {
     'eq.vfb': '4-Zone Vibrating Fluid Bed (VFB-401)',
     'eq.cyclone': '5-Cyclone Bank (CY-1..5)',
     'eq.fines_return': '3-Line Fines Pneumatic Return (A/B/C)',
-    'eq.bag_filter': 'Bag Filter & Exhaust Stack (BF-01)',
+    'eq.bag_filter': 'Bag Filter, Rework Hopper & Stack (BF-01)',
     'eq.air_handling': 'Fan Room & Main Air Thermal Train',
     'eq.powder_outlet': 'Dual Sifters & Powder Outlet (PO-01)',
 
     // Page 01: Overview P&ID
-    'ov.pid_title': 'Full-Plant MSD Dryer, 4-Zone VFB, 5-Cyclone & Bag Filter P&ID — Click any unit for telemetry, or click HPP Header for Feed Train',
+    'ov.pid_title': 'Full-Plant MSD Dryer, 4-Zone VFB, 5-Cyclone & Bag Filter P&ID — Click any unit for telemetry, or click HPP/Tanks for Feed Train',
     'ov.leg_hot_air': 'Hot Supply Air',
     'ov.leg_cool_air': 'Cooling / Protect / CW',
     'ov.leg_exhaust': 'Humid Exhaust',
@@ -476,7 +627,7 @@ const DICT = {
     'ov.ext_cip': 'CIP Station',
 
     // Page 02: Feed & HPP Train P&ID
-    'ft.pid_title': 'Dual Balance Tanks, Dual HPEX, Duplex Strainers, Dual HPP & Dual 8-Lance Nozzles — Click any nozzle lance (#1–#8) to open/close live',
+    'ft.pid_title': '3-Tank Feed (TK-201/202/203), Dual HPEX, Duplex Strainers, Dual HPP & Dual 8-Lance Nozzles — Click any lance (#1–#8) to toggle',
     'ft.leg_concentrate': 'Concentrate Feed',
     'ft.leg_water': 'Process / Hot Water (WS)',
     'ft.leg_cip': 'CIP Manifold',
@@ -486,8 +637,12 @@ const DICT = {
     'ft.active_train': 'Active Feed Route',
     'ft.active_tank': 'Active Tank',
     'ft.active_hpp': 'Active HPP',
-    'ft.feed_medium': 'Feed Medium',
+    'ft.feed_medium': 'Medium / Batch Fed',
     'ft.open_lances': 'Open Nozzle Lances',
+    'ft.batch_tons': 'Batch Feed Fed',
+    'ft.cip_bar_title': 'CIP Sequence Interlock Matrix (Unlocked FREE only in Cold Standby)',
+    'ft.cip_cold_free': 'FREE (Cold Standby)',
+    'ft.cip_interlock': 'INTLOCK',
     'ft.lance_toggled': 'Nozzle Line {line} Lance #{lance} → {state}',
     'ft.seq_started': 'Sequence started: {seq}',
     'ft.seq_blocked': 'Sequence interlocked: {reason}',
@@ -629,12 +784,20 @@ const DICT = {
     'tr.no_data': 'Waiting for telemetry samples… Press Run in the top bar to advance simulation.',
     'tr.sim_time': 'Sim Time',
 
-    // Page 05: Quality & Balance
-    'q.disclaimer': 'TRAINING ONLY — V0.2 Synthetic Process Model: Mass/heat balance, heat recovery, and quality correlations are generic engineering approximations, not calibrated to any proprietary plant.',
+    // Page 05: Quality, Balance & Economics
+    'q.disclaimer': 'TRAINING ONLY — V0.3 Synthetic Process Model: Mass/heat balance, economics, heat recovery, and quality correlations are generic engineering approximations, not calibrated to any proprietary plant.',
     'q.final_moisture': 'Simulated Final Powder Moisture',
     'q.outlet_temp': 'Final Powder Outlet Temperature',
     'q.cum_prod': 'Cumulative Production & Evaporation',
     'q.spec_range': 'Target Spec Band',
+    'q.econ_title': 'Production Economics & Cost of Mistake (TRAINING ONLY)',
+    'q.econ_pitch': 'Zero-cost virtual trial & error prevents ¥35,000–¥45,000+ real-tower washout & unplanned trip incidents while quantifying every operator decision in real time.',
+    'q.econ_onspec': 'On-Spec Powder & Est. Value',
+    'q.econ_rework': 'Off-Spec Rework & Rework Loss',
+    'q.econ_energy': 'Est. Steam & Electric Energy Cost',
+    'q.econ_penalty': 'Unplanned Trip / Washout Penalty',
+    'q.econ_total_mistake': 'Total Avoidable Mistake Cost',
+    'q.econ_events': '{trips} Trips · {wet} Wet-Wall Events',
     'q.mass_balance': 'Live Mass Balance Conservation',
     'q.heat_balance': 'Heat Recovery / Main Steam Duty & Psychrometrics',
     'q.sfb_bf_health': 'SFB Bed ΔT & Bag Filter Anti-Condensation Health',
@@ -704,7 +867,7 @@ const DICT = {
     'alm.cat_scenario': 'SCENARIO',
     'alm.cat_system': 'SYSTEM',
 
-    // Page 07: Training & Assessment
+    // Page 07: Training, Radar & Certification History
     'trn.select_title': 'Full-Plant Training Scenarios & Exams (Sandbox / SOP Startup / Case 01–07)',
     'trn.operator_name': 'Operator Name',
     'trn.init_feed': 'Init Feed SP (opt)',
@@ -727,9 +890,9 @@ const DICT = {
     'trn.diag_attempts': 'Attempts',
     'trn.diag_last': 'Last Submitted',
     'trn.report_title': 'Competency Assessment Report',
-    'trn.no_report': 'No assessment report yet. Select Case 01–07 and complete an exam to generate a 100-point report.',
+    'trn.no_report': 'No assessment report yet. Select Case 01–07 and complete an exam to generate a 100-point report & 5-axis Competency Radar.',
     'trn.past_reports': 'Past Reports',
-    'trn.export_html': 'Export HTML',
+    'trn.export_html': 'Export GMP Sign-Off (HTML)',
     'trn.export_json': 'Export JSON',
     'trn.export_md': 'Export Markdown',
     'trn.m_reaction': 'First Action',
@@ -742,11 +905,74 @@ const DICT = {
     'trn.no_wrong': 'No penalized wrong actions recorded.',
     'trn.reco_title': 'Coaching & Improvement Recommendations',
     'trn.timeline_title': 'Operator Action Timeline',
+    'trn.radar_title': '5-Axis Competency Radar',
+    'trn.radar_d1': 'Anomaly ID',
+    'trn.radar_d2': 'Action Sel.',
+    'trn.radar_d3': 'Recovery',
+    'trn.radar_d4': 'Response',
+    'trn.radar_d5': 'Stability',
+    'trn.hist_title': 'Operator Competency & Certification History (Local Ledger)',
+    'trn.hist_clear': 'Clear History',
+    'trn.hist_empty': 'No local exam attempts recorded yet. Finish any graded case to track operator certification.',
+    'trn.hist_time': 'Completed',
+    'trn.hist_op': 'Operator',
+    'trn.hist_case': 'Scenario',
+    'trn.hist_score': 'Score',
+    'trn.hist_grade': 'Grade',
+    'trn.cert_l1': 'Level 1 Trainee',
+    'trn.cert_l2': 'Level 2 Shift Qualified',
+    'trn.cert_l3': 'Level 3 Senior Operator',
     'trn.diff_sandbox': 'Sandbox',
     'trn.diff_guided': 'SOP Guided',
     'trn.diff_beginner': 'Beginner',
     'trn.diff_intermediate': 'Intermediate',
     'trn.diff_advanced': 'Advanced',
+
+    // V0.3 Instructor Live Fault Console
+    'inst.title': 'Instructor Live Fault Console',
+    'inst.sub': 'Inject single or compound process faults live during any session to evaluate operator crisis response.',
+    'inst.active_badge': '{n} Active Faults',
+    'inst.apply': 'Apply Faults',
+    'inst.clear': 'Clear All Faults',
+    'inst.applied_toast': 'Instructor faults applied live',
+    'inst.cleared_toast': 'All instructor faults cleared',
+    'inst.f_feed_ts_offset': 'Feed TS% Offset (%)',
+    'inst.f_feed_flow_bias': 'Feed Flow Bias (kg/h)',
+    'inst.f_main_air_temp_offset': 'HP Steam / Main Air Temp Offset (°C)',
+    'inst.f_vfb_air_flow_offset': 'VFB Air Flow Offset (kg/h)',
+    'inst.f_nozzle_clog_severity': 'Nozzle Clogging Severity (0–0.4)',
+    'inst.f_bagfilter_fouling_dp': 'Bag Filter Fouling ΔP (mbar)',
+    'inst.f_bagfilter_pulse_air_offset': 'Pulse-Jet Air Drop (bar)',
+    'inst.f_tank_inflow_cut': 'Active Tank Inflow Cut',
+    'inst.f_hpp_lube_oil_drop': 'HPP Lube Oil Pressure Drop (bar)',
+
+    // V0.3 3-Minute Guided Pitch Tour
+    'pitch.title': '3-Minute Guided Pitch Tour',
+    'pitch.step_counter': 'Step {cur} / {tot}',
+    'pitch.prev': '← Prev',
+    'pitch.next': 'Next →',
+    'pitch.stage': '⚡ Auto-Stage Step',
+    'pitch.staged_toast': 'Auto-staged Pitch Step {n}',
+    'pitch.s1_title': '1. Full-Plant MSD Digital Twin & Mass Conservation',
+    'pitch.s1_body': 'Showcase 42+ plant-wide units (Chamber, SFB, 4-Zone VFB, 5 Cyclones, Bag Filter & Utilities) with 0.0000 kg/h mass balance error. Toggle Recipes (46–50% TS), Tower Capacity (1.5–5.0 t/h), and Dark ISA-101 / Classic WinCC Light themes live.',
+    'pitch.s2_title': '2. Live Fault & Real-Time Economic Cost of Mistake',
+    'pitch.s2_body': 'Run at 10× speed and inject 20% Nozzle Clogging via the Instructor API! Watch HPP pressure spike, atomization drop, the persistent bottom alarm strip flash, and ¥ rework/washout cost accumulate live on the header & Page 05.',
+    'pitch.s3_title': '3. Dual-Train Operations & Zero-Cost Trial',
+    'pitch.s3_body': 'Navigate to Page 02 (Feed & HPP Train): showcase the 3-tank system (TK-201/202/203), Dual HPEX & Dual HPP. Click any of the 16 individual nozzle lances (#1–#8) to relieve pressure live, and highlight Feed Shift, Swap HPP & CIP interlocks.',
+    'pitch.s4_title': '4. Quantified 100-Pt Competency & GMP Audit Closure',
+    'pitch.s4_body': 'Clear injected faults and open Page 07 (Training & Exam): highlight all 9 scenarios (including Cold Standby SOP Startup), the 5-Axis SVG Competency Radar, Operator Certification Ledger, and Printable GMP Sign-Off Report!',
+
+    // V0.3 Architecture & Roadmap Modal
+    'arch.title': 'Offline / Private Deployment & V1.0 Roadmap',
+    'arch.badge': '100% OFFLINE · ZERO CLOUD · TRAINING ONLY',
+    'arch.p1_t': '1. 100% Offline / On-Premises Plant Deployment',
+    'arch.p1_b': 'Pure Python FastAPI physics kernel + zero-CDN vanilla HTML5/SVG/Canvas HMI runs entirely inside air-gapped factory LANs or training laptops with zero external internet requests and complete recipe data sovereignty.',
+    'arch.p2_t': '2. Config-Driven YAML Multi-Plant Platform',
+    'arch.p2_b': 'All equipment curves, 18 alarm limits, product recipes, tower capacity templates (1.5 / 3.0 / 5.0 t/h), and 100-point assessment rubrics live in clean YAML files for rapid deployment to new spray dryer lines.',
+    'arch.p3_t': '3. First-Principles Physics + SOP Fidelity',
+    'arch.p3_b': 'Exact mass and moist-air psychrometric conservation coupled with dead-time/lag dynamics, 14-step startup/changeover/shutdown interlocks, and real-time Cost-of-Mistake economics.',
+    'arch.p4_t': '4. TRAINING ONLY Boundary & V1.0 Roadmap',
+    'arch.p4_b': 'V0.3 uses synthetic generic dairy correlations (TRAINING ONLY). V1.0 roadmap supports OPC-UA historian calibration, Wet Mix / Evaporator / Packaging coupling, and enterprise LMS/GMP sign-off integration.',
   },
 };
 
@@ -786,9 +1012,6 @@ export function t(key, params = null) {
   return str;
 }
 
-/**
- * Pick localized field from backend object, e.g. pick(obj, 'label') -> obj.label_zh or obj.label_en
- */
 export function pick(obj, baseKey = '') {
   if (!obj) return '';
   const zhKey = baseKey ? `${baseKey}_zh` : 'zh';

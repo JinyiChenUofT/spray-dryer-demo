@@ -538,6 +538,136 @@ export const EMBEDDED_CONFIG = {
         "auto_product_off_tank_lolo_pct": 6.0
       }
     },
+    "utilities": {
+      "training_only": true,
+      "soft_water_bar": 3.9,
+      "ro_water_bar": 4.0,
+      "hp_steam_bar": 15.8,
+      "lp_steam_bar": 5.0,
+      "compressed_air_bar": 5.0,
+      "chilled_water_temp_c": 7.5,
+      "steam_latent_heat_kj_kg": 2015.0
+    },
+    "recipes": {
+      "training_only": true,
+      "default_recipe": "infant_formula",
+      "catalog": {
+        "infant_formula": {
+          "label_en": "Generic Infant Formula (48% TS)",
+          "label_zh": "通用婴配乳粉 (48% TS)",
+          "feed_ts_pct": 48.0,
+          "main_air_temp_c": 190.0,
+          "exhaust_temp_sp_c": 85.0,
+          "sfb_air_temp_c": 95.0,
+          "moisture_min_pct": 2.2,
+          "moisture_max_pct": 3.4,
+          "max_outlet_temp_c": 38.0,
+          "powder_value_cny_per_kg": 48.0
+        },
+        "whole_milk": {
+          "label_en": "Generic Whole Milk Powder (50% TS)",
+          "label_zh": "通用全脂乳粉 (50% TS)",
+          "feed_ts_pct": 50.0,
+          "main_air_temp_c": 195.0,
+          "exhaust_temp_sp_c": 87.0,
+          "sfb_air_temp_c": 96.0,
+          "moisture_min_pct": 2.0,
+          "moisture_max_pct": 3.2,
+          "max_outlet_temp_c": 36.0,
+          "powder_value_cny_per_kg": 34.0
+        },
+        "skim_milk": {
+          "label_en": "Generic Skim Milk Powder (46% TS)",
+          "label_zh": "通用脱脂乳粉 (46% TS)",
+          "feed_ts_pct": 46.0,
+          "main_air_temp_c": 200.0,
+          "exhaust_temp_sp_c": 88.0,
+          "sfb_air_temp_c": 98.0,
+          "moisture_min_pct": 2.5,
+          "moisture_max_pct": 3.8,
+          "max_outlet_temp_c": 40.0,
+          "powder_value_cny_per_kg": 28.0
+        }
+      }
+    },
+    "tower_templates": {
+      "training_only": true,
+      "default_template": "msd_1500",
+      "catalog": {
+        "msd_1500": {
+          "label_en": "1.5 t/h Mid-Scale MSD (Baseline)",
+          "label_zh": "1.5 t/h 中型 MSD 干燥塔 (基准)",
+          "capacity_scale": 1.0,
+          "nominal_powder_tph": 1.5
+        },
+        "msd_3000": {
+          "label_en": "3.0 t/h Large Dairy MSD",
+          "label_zh": "3.0 t/h 大型乳粉 MSD 干燥塔",
+          "capacity_scale": 2.0,
+          "nominal_powder_tph": 3.0
+        },
+        "msd_5000": {
+          "label_en": "5.0 t/h Flagship Infant Formula Tower",
+          "label_zh": "5.0 t/h 旗舰婴配干燥塔",
+          "capacity_scale": 3.333,
+          "nominal_powder_tph": 5.0
+        }
+      }
+    },
+    "economics": {
+      "training_only": true,
+      "currency_symbol": "¥",
+      "rework_loss_fraction": 0.35,
+      "steam_cost_cny_per_ton": 260.0,
+      "electricity_cost_cny_per_kwh": 0.72,
+      "base_fan_pump_kw": 185.0,
+      "unplanned_trip_washout_cny": 45000.0,
+      "wall_buildup_washout_cny": 35000.0
+    },
+    "recovery_tank": {
+      "tag": "TK-203",
+      "nominal_level_pct": 8.5,
+      "n2_blanket": true,
+      "status": "IDLE"
+    },
+    "cip_programs": [
+      {
+        "id": "cip_feed_sys",
+        "label_en": "Feed System CIP",
+        "label_zh": "物料系统清洗",
+        "status": "INTLOCK"
+      },
+      {
+        "id": "cip_single_tank",
+        "label_en": "Single Balance Tank CIP",
+        "label_zh": "单罐清洗程序",
+        "status": "INTLOCK"
+      },
+      {
+        "id": "cip_tank_loop",
+        "label_en": "Dual Tank Loop CIP",
+        "label_zh": "物料罐组清洗",
+        "status": "INTLOCK"
+      },
+      {
+        "id": "cip_lances",
+        "label_en": "Feed Lines & Lances CIP",
+        "label_zh": "物料管线与喷枪清洗",
+        "status": "INTLOCK"
+      },
+      {
+        "id": "cip_recovery",
+        "label_en": "Recovery Tank & Line CIP",
+        "label_zh": "回收罐及管线清洗",
+        "status": "INTLOCK"
+      },
+      {
+        "id": "cip_evap_hw",
+        "label_en": "Evaporator Hot Water Flush",
+        "label_zh": "蒸发器热水罐清洗",
+        "status": "INTLOCK"
+      }
+    ],
     "operating_limits": {
       "feed_flow_kgh": {
         "min": 1500.0,

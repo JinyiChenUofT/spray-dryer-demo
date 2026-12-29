@@ -21,7 +21,7 @@ export class QualityPage {
           <strong>⚠</strong>
           <span data-i18n="q.disclaimer">${t('q.disclaimer')}</span>
         </div>
-        <span class="badge badge-training">SYNTHETIC MODEL V0.2</span>
+        <span class="badge badge-training">SYNTHETIC MODEL V0.3</span>
       </div>
 
       <!-- Top Row: Final Powder Spec Cards -->
@@ -85,6 +85,44 @@ export class QualityPage {
             <span>Solids: <strong id="q-dry-solids-mini">1,440 kg/h</strong></span>
             <span>Loss: <strong id="q-loss-mini">1.06 kg/h</strong></span>
           </div>
+        </div>
+      </div>
+
+      <!-- V0.3 Real-Time Production Economics & Cost of Mistake Panel -->
+      <div class="panel econ-panel">
+        <div class="panel-header">
+          <span class="panel-title" data-i18n="q.econ_title">${t('q.econ_title')}</span>
+          <span class="badge badge-training">ECONOMICS · TRAINING ONLY</span>
+        </div>
+        <div class="panel-body">
+          <div class="econ-grid">
+            <div class="econ-card highlight-ok">
+              <div class="econ-lbl" data-i18n="q.econ_onspec">${t('q.econ_onspec')}</div>
+              <div class="econ-val mono" style="color:var(--emerald)" id="ec-onspec-val">¥0</div>
+              <div class="econ-sub mono" id="ec-onspec-kg">0.0 kg</div>
+            </div>
+            <div class="econ-card" id="ec-rework-card">
+              <div class="econ-lbl" data-i18n="q.econ_rework">${t('q.econ_rework')}</div>
+              <div class="econ-val mono" id="ec-rework-loss">¥0</div>
+              <div class="econ-sub mono" id="ec-rework-kg">0.0 kg</div>
+            </div>
+            <div class="econ-card">
+              <div class="econ-lbl" data-i18n="q.econ_energy">${t('q.econ_energy')}</div>
+              <div class="econ-val mono" style="color:var(--cyan)" id="ec-energy">¥0</div>
+              <div class="econ-sub mono" id="ec-energy-sub">Steam + Elec</div>
+            </div>
+            <div class="econ-card" id="ec-pen-card">
+              <div class="econ-lbl" data-i18n="q.econ_penalty">${t('q.econ_penalty')}</div>
+              <div class="econ-val mono" id="ec-penalty">¥0</div>
+              <div class="econ-sub" id="ec-events">0 Trips · 0 Wet</div>
+            </div>
+            <div class="econ-card" id="ec-total-card">
+              <div class="econ-lbl" data-i18n="q.econ_total_mistake">${t('q.econ_total_mistake')}</div>
+              <div class="econ-val mono" id="ec-total-mistake">¥0</div>
+              <div class="econ-sub mono" id="ec-total-status">ON TARGET</div>
+            </div>
+          </div>
+          <div class="econ-pitch-note" data-i18n="q.econ_pitch">${t('q.econ_pitch')}</div>
         </div>
       </div>
 
@@ -281,6 +319,36 @@ export class QualityPage {
     this._txt('q-cum-evap', `${fmt(quality.cumulative_water_evap_kg, 1)} kg`);
     this._txt('q-dry-solids-mini', `${fmtInt(quality.dry_solids_kgh)} kg/h`);
     this._txt('q-loss-mini', `${fmt(quality.stack_powder_loss_kgh, 2)} kg/h`);
+
+    // V0.3 Production Economics & Cost of Mistake
+    const ec = state.economics || {};
+    const cur = ec.currency || '¥';
+    const totalMistake = Number(ec.total_mistake_cost_cny || 0);
+    const reworkLoss = Number(ec.rework_loss_cny || 0);
+    const penCost = Number(ec.downtime_penalty_cny || 0);
+    this._txt('ec-onspec-val', `${cur}${fmtInt(ec.on_spec_value_cny || 0)}`);
+    this._txt('ec-onspec-kg', `${fmt(ec.on_spec_powder_kg || 0, 1)} kg`);
+    this._txt('ec-rework-loss', `${cur}${fmtInt(reworkLoss)}`);
+    this._txt('ec-rework-kg', `${fmt(ec.off_spec_rework_kg || 0, 1)} kg`);
+    this._txt('ec-energy', `${cur}${fmtInt(ec.energy_cost_cny || 0)}`);
+    this._txt('ec-penalty', `${cur}${fmtInt(penCost)}`);
+    this._txt('ec-events', t('q.econ_events', { trips: ec.trip_events ?? 0, wet: ec.wall_wet_events ?? 0 }));
+    this._txt('ec-total-mistake', `${cur}${fmtInt(totalMistake)}`);
+    this._txt('ec-total-status', totalMistake > 0 ? t('common.off_spec') : t('common.normal'));
+
+    const rwCard = this.container.querySelector('#ec-rework-card');
+    const penCard = this.container.querySelector('#ec-pen-card');
+    const totCard = this.container.querySelector('#ec-total-card');
+    const totVal = this.container.querySelector('#ec-total-mistake');
+    if (rwCard) rwCard.classList.toggle('highlight-loss', reworkLoss > 100);
+    if (penCard) penCard.classList.toggle('highlight-loss', penCost > 0);
+    if (totCard) {
+      totCard.classList.toggle('highlight-loss', totalMistake > 0);
+      totCard.classList.toggle('highlight-ok', totalMistake <= 0);
+    }
+    if (totVal) {
+      totVal.style.color = totalMistake >= 10000 ? 'var(--crimson)' : totalMistake > 0 ? 'var(--amber)' : 'var(--emerald)';
+    }
 
     // Mass Balance table
     const feedIn = Number(pv.feed_flow_kgh);

@@ -8,7 +8,7 @@
 
 import { EMBEDDED_CONFIG } from './embedded_config.js';
 
-const VERSION = '0.2.0-static';
+const VERSION = '0.3.0-static';
 const VALID_SPEEDS = new Set([1, 2, 5, 10]);
 
 const ALL_SEQUENCES = [
@@ -276,8 +276,74 @@ function buildReportMarkdown(report) {
   return lines.join('\n');
 }
 
+function buildRadarSvg(dimensions) {
+  const order = [
+    ['anomaly_identification', 'Anomaly ID', '异常识别'],
+    ['action_selection', 'Action Selection', '动作选择'],
+    ['parameter_recovery', 'Recovery', '参数恢复'],
+    ['response_time', 'Response Time', '响应速度'],
+    ['production_stability', 'Stability', '运行稳定'],
+  ];
+  const cx = 175;
+  const cy = 145;
+  const rMax = 92;
+  const angles = order.map((_, i) => -Math.PI / 2 + (i * 2 * Math.PI) / 5);
+  const ratios = order.map(([k]) => {
+    const d = (dimensions && dimensions[k]) || { score: 0, max: 1 };
+    return clip(Number(d.score) / Math.max(1e-6, Number(d.max)), 0, 1);
+  });
+
+  const rings = [0.25, 0.5, 0.75, 1.0]
+    .map((f) => {
+      const pts = angles.map((a) => `${(cx + rMax * f * Math.cos(a)).toFixed(1)},${(cy + rMax * f * Math.sin(a)).toFixed(1)}`).join(' ');
+      return `<polygon points="${pts}" fill="none" stroke="${f === 1 ? '#94a3b8' : '#cbd5e1'}" stroke-width="1"/>`;
+    })
+    .join('');
+
+  const spokes = angles
+    .map((a) => `<line x1="${cx}" y1="${cy}" x2="${(cx + rMax * Math.cos(a)).toFixed(1)}" y2="${(cy + rMax * Math.sin(a)).toFixed(1)}" stroke="#cbd5e1" stroke-width="1"/>`)
+    .join('');
+
+  const labels = order
+    .map(([, en, zh], i) => {
+      const a = angles[i];
+      let lx = cx + (rMax + 28) * Math.cos(a);
+      let ly = cy + (rMax + 22) * Math.sin(a);
+      let anchor = 'middle';
+      if (Math.cos(a) > 0.25) {
+        anchor = 'start';
+        lx -= 8;
+      } else if (Math.cos(a) < -0.25) {
+        anchor = 'end';
+        lx += 8;
+      }
+      if (i === 0) ly -= 4;
+      const pct = Math.round(ratios[i] * 100);
+      return (
+        `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-size="10.5" font-weight="700" fill="#1e293b">${escapeHtmlStr(en)} (${pct}%)</text>` +
+        `<text x="${lx.toFixed(1)}" y="${(ly + 12.5).toFixed(1)}" text-anchor="${anchor}" font-size="9.5" fill="#64748b">${escapeHtmlStr(zh)}</text>`
+      );
+    })
+    .join('');
+
+  const coords = angles.map((a, i) => [cx + rMax * ratios[i] * Math.cos(a), cy + rMax * ratios[i] * Math.sin(a)]);
+  const valPts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#0284c7" stroke="#ffffff" stroke-width="1.5"/>`).join('');
+
+  return `<svg viewBox="0 0 350 295" width="320" height="270" role="img" style="display:block;margin:0 auto;overflow:visible;">${rings}${spokes}<polygon points="${valPts}" fill="rgba(2,132,199,0.22)" stroke="#0284c7" stroke-width="2.2"/>${dots}${labels}</svg>`;
+}
+
 function buildReportHtml(report) {
   const m = report.metrics || {};
+  const ctx = report.plant_context || {};
+  const econ = report.economics || {};
+  const cur = escapeHtmlStr(econ.currency || '¥');
+  const recipeLbl = ctx.recipe_label_en || ctx.recipe_id || 'Generic Infant Formula (48% TS)';
+  const towerLbl = ctx.tower_label_en || ctx.tower_template_id || '1.5 t/h Mid-Scale MSD (Baseline)';
+  const radarSvg = buildRadarSvg(report.dimensions || {});
+  const mistakeCost = Number(econ.total_mistake_cost_cny || 0);
+  const costColor = mistakeCost > 0 ? '#b91c1c' : '#15803d';
+
   const dimRows = Object.values(report.dimensions || {})
     .map(
       (d) =>
@@ -301,43 +367,73 @@ function buildReportHtml(report) {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Assessment Report ${escapeHtmlStr(report.report_id)} — TRAINING ONLY</title>
+<title>GMP Training Record ${escapeHtmlStr(report.report_id)} — TRAINING ONLY</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; max-width: 920px; margin: 24px auto; padding: 0 20px; line-height: 1.5; }
-  .banner { background: #fef3c7; border: 1px solid #f59e0b; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 13px; margin-bottom: 18px; }
-  .hero { display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #f8fafc; padding: 18px 22px; border-radius: 8px; }
-  .score { font-size: 36px; font-weight: 800; color: #38bdf8; font-family: monospace; }
-  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
-  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans SC', sans-serif; color: #0f172a; max-width: 1020px; margin: 24px auto; padding: 0 20px; line-height: 1.5; }
+  .gmp-bar { display: flex; justify-content: space-between; background: #0f172a; color: #f8fafc; padding: 10px 16px; border-radius: 6px; font-size: 12px; margin-bottom: 12px; }
+  .banner { background: #fef3c7; border: 1px solid #f59e0b; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 12px; margin-bottom: 16px; }
+  .hero { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border: 1px solid #cbd5e1; padding: 16px 20px; border-radius: 8px; }
+  .score { font-size: 34px; font-weight: 800; color: #0284c7; font-family: monospace; }
+  .split { display: grid; grid-template-columns: 330px 1fr; gap: 18px; align-items: center; margin: 12px 0; }
+  .radar-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; text-align: center; }
+  .econ-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
+  .econ-card { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12.5px; }
+  th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }
   th { background: #f1f5f9; }
-  h2 { margin-top: 24px; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px; }
+  h2 { margin-top: 22px; border-left: 4px solid #0284c7; padding-left: 10px; font-size: 15.5px; }
+  .signoff { margin-top: 26px; padding-top: 14px; border-top: 2px solid #cbd5e1; page-break-inside: avoid; }
+  .signoff-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 10px; }
+  .sig-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; background: #f8fafc; }
+  .sig-line { border-bottom: 1px solid #64748b; margin: 22px 0 6px 0; }
+  @media print { body { margin: 0; max-width: 100%; } .split, .econ-grid, .signoff { break-inside: avoid; } }
 </style>
 </head>
 <body>
-  <div class="banner">TRAINING ONLY — Generic Full-Plant MSD Spray Dryer Operator Competency Report</div>
+  <div class="gmp-bar"><strong style="color:#38bdf8">GMP / ISO TRAINING RECORD · TRAINING ONLY — Operator Competency Record</strong><span>${escapeHtmlStr(report.report_id)} · ${escapeHtmlStr(report.generated_at)}</span></div>
+  <div class="banner">TRAINING ONLY — Generic Full-Plant MSD Spray Dryer V0.3 Pitch Edition Operator Competency Report</div>
   <div class="hero">
     <div>
-      <div style="font-size:12px;color:#94a3b8">${escapeHtmlStr(report.report_id)} · ${escapeHtmlStr(report.generated_at)}</div>
-      <h1 style="margin:4px 0;font-size:20px">${escapeHtmlStr(report.scenario_title_en)}</h1>
-      <div style="font-size:13px;color:#cbd5e1">${escapeHtmlStr(report.scenario_title_zh)} · Operator: ${escapeHtmlStr(report.operator_name)}</div>
+      <h1 style="margin:0 0 6px 0;font-size:20px">${escapeHtmlStr(report.scenario_title_en)} / ${escapeHtmlStr(report.scenario_title_zh)}</h1>
+      <div style="font-size:12.5px;color:#334155"><strong>Operator:</strong> ${escapeHtmlStr(report.operator_name)} &nbsp;|&nbsp; <strong>Recipe:</strong> ${escapeHtmlStr(recipeLbl)} &nbsp;|&nbsp; <strong>Tower:</strong> ${escapeHtmlStr(towerLbl)}</div>
     </div>
     <div style="text-align:right">
       <div class="score">${report.total_score} / ${report.max_score}</div>
-      <div style="font-size:14px;font-weight:700;color:#34d399">Grade ${escapeHtmlStr(report.grade)} · ${escapeHtmlStr(report.grade_label_en)}</div>
+      <div style="font-size:13.5px;font-weight:700;color:#15803d">Grade ${escapeHtmlStr(report.grade)} · ${escapeHtmlStr(report.grade_label_en)}</div>
     </div>
   </div>
 
-  <h2>Competency Score Breakdown</h2>
-  <table><thead><tr><th>Dimension</th><th>Score</th><th>Assessment Detail</th></tr></thead><tbody>${dimRows}</tbody></table>
+  <h2>1. Competency Score Breakdown</h2>
+  <div class="split">
+    <div class="radar-card"><div style="font-size:11.5px;font-weight:700;color:#334155;margin-bottom:4px">5-DIMENSION COMPETENCY RADAR</div>${radarSvg}</div>
+    <table><thead><tr><th>Dimension</th><th>Score</th><th>Assessment Detail</th></tr></thead><tbody>${dimRows}</tbody></table>
+  </div>
 
-  <h2>Key Metrics</h2>
+  <h2>2. Economic Impact Summary (TRAINING ONLY)</h2>
+  <div class="econ-grid">
+    <div class="econ-card"><div style="font-size:10.5px;color:#64748b">ON-SPEC POWDER</div><div style="font-size:16px;font-weight:700;color:#15803d">${econ.on_spec_powder_kg ?? 0} kg</div><small>${cur}${Number(econ.on_spec_value_cny || 0).toFixed(2)}</small></div>
+    <div class="econ-card"><div style="font-size:10.5px;color:#64748b">OFF-SPEC REWORK</div><div style="font-size:16px;font-weight:700;color:#b45309">${econ.off_spec_rework_kg ?? 0} kg</div><small>Loss: ${cur}${Number(econ.rework_loss_cny || 0).toFixed(2)}</small></div>
+    <div class="econ-card"><div style="font-size:10.5px;color:#64748b">ENERGY COST</div><div style="font-size:16px;font-weight:700;color:#0369a1">${cur}${Number(econ.energy_cost_cny || 0).toFixed(2)}</div><small>Steam + Power</small></div>
+    <div class="econ-card"><div style="font-size:10.5px;color:#64748b">MISTAKE / DOWNTIME</div><div style="font-size:16px;font-weight:700;color:${costColor}">${cur}${mistakeCost.toFixed(2)}</div><small>Trips: ${econ.trip_events ?? 0} · Wet: ${econ.wall_wet_events ?? 0}</small></div>
+  </div>
+
+  <h2>3. Key Metrics</h2>
   <p>Duration: <strong>${m.exam_duration_s}s</strong> | Reaction: <strong>${m.reaction_time_s ?? 'N/A'}s</strong> | Recovery: <strong>${m.recovery_time_s ?? 'Unrecovered'}s</strong> | Recovered: <strong>${m.recovered ? 'YES' : 'NO'}</strong> | Diagnosis: <strong>${escapeHtmlStr(m.submitted_diagnosis || 'None')}</strong></p>
 
-  <h2>Coaching Recommendations</h2>
+  <h2>4. Coaching Recommendations</h2>
   <ul>${recoItems}</ul>
 
-  <h2>Operator &amp; Alarm Timeline</h2>
+  <h2>5. Operator &amp; Alarm Timeline</h2>
   <table><thead><tr><th>Time</th><th>Code</th><th>Event</th></tr></thead><tbody>${evRows}</tbody></table>
+
+  <div class="signoff">
+    <strong>GMP / ISO Training Record Sign-Off / 培训考核归档签字确认</strong>
+    <div class="signoff-grid">
+      <div class="sig-box"><div style="font-size:11.5px;font-weight:700">Trainee Signature / 学员签字</div><div class="sig-line"></div><small>${escapeHtmlStr(report.operator_name)} · Date: ____-__-__</small></div>
+      <div class="sig-box"><div style="font-size:11.5px;font-weight:700">Instructor Signature / 教官签字</div><div class="sig-line"></div><small>Instructor · Date: ____-__-__</small></div>
+      <div class="sig-box"><div style="font-size:11.5px;font-weight:700">QA / Training Dept Verification</div><div class="sig-line"></div><small>Reviewer · Date: ____-__-__</small></div>
+    </div>
+  </div>
 </body>
 </html>`;
 }
@@ -580,6 +676,28 @@ class LocalSimulatorRuntime {
     this.bagfilterFoulingCleanedMbar = 0.0;
     this.bagfilterHammerOffFoulingMbar = 0.0;
     this.activeFaults = this._emptyFaults();
+
+    // V0.3 Pitch Edition live state
+    this.recipeId = this.profile.recipes?.default_recipe || 'infant_formula';
+    this.towerTemplateId = this.profile.tower_templates?.default_template || 'msd_1500';
+    this.capacityScale = Number(this.profile.tower_templates?.catalog?.[this.towerTemplateId]?.capacity_scale ?? 1.0);
+    this.batchFeedTons = 0.0;
+    this.recoveryTankLevelPct = Number(this.profile.recovery_tank?.nominal_level_pct ?? 8.5);
+    this.reworkHopperLevelPct = 18.0;
+    this.instructorFaults = this._emptyInstructorFaults();
+    this.utilitiesState = {};
+    this.economicsState = {};
+    this.econOnSpecKg = 0.0;
+    this.econOffSpecKg = 0.0;
+    this.econOnSpecCny = 0.0;
+    this.econReworkLossCny = 0.0;
+    this.econEnergyCostCny = 0.0;
+    this.econDowntimePenaltyCny = 0.0;
+    this.econTripEvents = 0;
+    this.econWallWetEvents = 0;
+    this.prevHppTripped = false;
+    this.wallWetTimerS = 0.0;
+    this.wallWetPenalized = false;
 
     // Sequence state
     this.seqActive = null;
@@ -916,6 +1034,52 @@ class LocalSimulatorRuntime {
       fines_block_b_mbar: 0,
       fines_block_c_mbar: 0,
     };
+  }
+
+  _emptyInstructorFaults() {
+    return {
+      feed_ts_offset: 0,
+      feed_flow_bias: 0,
+      main_air_temp_offset: 0,
+      vfb_air_flow_offset: 0,
+      nozzle_clog_severity: 0,
+      bagfilter_fouling_dp: 0,
+      bagfilter_pulse_air_offset: 0,
+      tank_inflow_cut: 0,
+      hpp_lube_oil_drop: 0,
+    };
+  }
+
+  _activeRecipe() {
+    const cat = this.profile.recipes?.catalog || {};
+    return cat[this.recipeId] || Object.values(cat)[0] || {
+      label_en: 'Generic Infant Formula (48% TS)',
+      label_zh: '通用婴配乳粉 (48% TS)',
+      moisture_min_pct: 2.2,
+      moisture_max_pct: 3.4,
+      max_outlet_temp_c: 38.0,
+      powder_value_cny_per_kg: 48.0,
+    };
+  }
+
+  _combineWithInstructorFaults(base) {
+    const inst = this.instructorFaults;
+    if (!Object.values(inst).some((v) => Math.abs(v) > 1e-12)) return base;
+    const out = { ...base };
+    out.feed_ts_offset += inst.feed_ts_offset;
+    out.feed_flow_bias += inst.feed_flow_bias;
+    out.main_air_temp_offset += inst.main_air_temp_offset;
+    out.vfb_air_flow_offset += inst.vfb_air_flow_offset;
+    out.clog_severity += Math.max(0, inst.nozzle_clog_severity);
+    out.bagfilter_fouling_mbar += Math.max(0, inst.bagfilter_fouling_dp);
+    out.bagfilter_pulse_air_offset += inst.bagfilter_pulse_air_offset;
+    const tCut = clip(Math.abs(inst.tank_inflow_cut), 0, 1);
+    if (this.activeTank === 1) out.tank_1_inflow_cut = Math.min(1, out.tank_1_inflow_cut + tCut);
+    else out.tank_2_inflow_cut = Math.min(1, out.tank_2_inflow_cut + tCut);
+    const lDrop = Math.abs(inst.hpp_lube_oil_drop) > 1e-12 ? -Math.abs(inst.hpp_lube_oil_drop) : 0;
+    if (this.activeHpp === 1) out.hpp_1_lube_oil_offset += lDrop;
+    else out.hpp_2_lube_oil_offset += lDrop;
+    return out;
   }
 
   // -------------------------------------------------------------------------
@@ -1750,7 +1914,8 @@ class LocalSimulatorRuntime {
     const simT = this.clock.sim_time_s;
     const dt = this.dtS;
 
-    const { inj, justTriggered } = this._computeFaultInjection(simT);
+    const { inj: scInj, justTriggered } = this._computeFaultInjection(simT);
+    const inj = this._combineWithInstructorFaults(scInj);
     this.activeFaults = inj;
     if (justTriggered) {
       const sc = this.scenarios[this.currentScenarioId];
@@ -2110,12 +2275,13 @@ class LocalSimulatorRuntime {
     const mAirVfb = mV1 + mV2 + mV3;
     const mAirBf = mAirExh + mAirVfb;
 
-    // Bag Filter Outlet Temp & RH
+    // Bag Filter Outlet Temp, RH & Absolute Humidity (V0.2 + V0.3)
     let tBfOut = tAmb;
     let rhBfOut = rhAmb;
+    let yBf = yAmb;
+    let tVfbExh = tAmb;
     if (mAirBf > 1) {
       let yVfbExh = yAmb;
-      let tVfbExh = tAmb;
       if (mAirVfb > 1) {
         yVfbExh = (mAirVfb * yAmb + mEvapVfb) / mAirVfb;
         const hVfbIn =
@@ -2127,7 +2293,7 @@ class LocalSimulatorRuntime {
         const hVfbOut = hVfbIn + hPSfb - hPOut;
         tVfbExh = clip((hVfbOut / mAirVfb - yVfbExh * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yVfbExh * consts.cp_water_vapor_kj_kgk), tAmb, 120);
       }
-      const yBf = (mAirExh * yExh + mAirVfb * yVfbExh) / mAirBf;
+      yBf = (mAirExh * yExh + mAirVfb * yVfbExh) / mAirBf;
       const hBf = (mAirExh * moistAirEnthalpy(tExh, yExh, consts) + mAirVfb * moistAirEnthalpy(tVfbExh, yVfbExh, consts)) / mAirBf;
       const ductLoss = this.profile.recovery_train.bag_filter.duct_heat_loss_c;
       tBfOut = Math.max(tAmb, (hBf - yBf * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yBf * consts.cp_water_vapor_kj_kgk) - ductLoss);
@@ -2141,6 +2307,7 @@ class LocalSimulatorRuntime {
     const qV1Kw = (mV1 / 3600) * Math.max(0, moistAirEnthalpy(vfbZ1Temp, yAmb, consts) - hAmb);
     const qV2Kw = (mV2 / 3600) * Math.max(0, moistAirEnthalpy(vfbZ2Temp, yAmb, consts) - hAmb);
     const qTotalKw = qMainKw + qSfbKw + qV1Kw + qV2Kw;
+    const qSfbVfbKw = Math.max(0, qTotalKw - qMainKw);
     const etaThermal = clip((100 * (mainAirTemp - tExh)) / Math.max(1, mainAirTemp - tAmb), 0, 100);
     const specEnergy = (qTotalKw * 3600) / Math.max(mEvapTotal, 1);
 
@@ -2195,18 +2362,90 @@ class LocalSimulatorRuntime {
       this.hppDischargeBar[otherHpp] = 0;
     }
 
-    // Quality classification & totals
+    // Quality classification (recipe-aware) & V0.3 utilities / economics
+    const recipe = this._activeRecipe();
+    const scale = Number(this.capacityScale || 1.0);
     this.wallBuildupRisk = this.phase === 'PRODUCTION' && (tExh < 75 || rhExh > 20);
     let productStatus = 'ON_SPEC';
     if (this.hppTripped) productStatus = 'OFF_SPEC_REWORK';
     else if (this.phase === 'PRODUCTION') {
-      if (xFinal > 3.8 || tPOut > 42.0) productStatus = 'OFF_SPEC_REWORK';
-      else if (xFinal < 2.2 || xFinal > 3.4 || tPOut > 38.0) productStatus = 'WARNING';
+      const mMin = Number(recipe.moisture_min_pct ?? 2.2);
+      const mMax = Number(recipe.moisture_max_pct ?? 3.4);
+      const tMax = Number(recipe.max_outlet_temp_c ?? 38.0);
+      if (xFinal > mMax + 0.4 || tPOut > tMax + 4.0) productStatus = 'OFF_SPEC_REWORK';
+      else if (xFinal < mMin || xFinal > mMax || tPOut > tMax) productStatus = 'WARNING';
     }
+
+    const uCfg = this.profile.utilities || {};
+    const hpSteamBar = Math.max(8.0, Number(uCfg.hp_steam_bar ?? 15.8) + 0.18 * Math.min(0, Number(this.activeFaults.main_air_temp_offset || 0)));
+    const totalSteamKw = (qSteamMainKw + qSfbVfbKw) * scale;
+    const hpSteamFlowKgh = this.mainSteamIsoOpen ? (totalSteamKw * 3600) / Math.max(100, Number(uCfg.steam_latent_heat_kj_kg ?? 2015)) : 0;
+    this.utilitiesState = {
+      soft_water_bar: roundN(uCfg.soft_water_bar ?? 3.9, 2),
+      ro_water_bar: roundN(uCfg.ro_water_bar ?? 4.0, 2),
+      hp_steam_bar: roundN(hpSteamBar, 2),
+      hp_steam_flow_kgh: roundN(hpSteamFlowKgh, 1),
+      lp_steam_bar: roundN(uCfg.lp_steam_bar ?? 5.0, 2),
+      compressed_air_bar: roundN(pulseAirBar, 2),
+      chilled_water_temp_c: roundN(uCfg.chilled_water_temp_c ?? 7.5, 1),
+    };
+
+    const eCfg = this.profile.economics || {};
     if (integrateTotals) {
-      this.cumulativePowderKg += Math.max(0, mPowder) * (this.dtS / 3600);
-      this.cumulativeWaterEvapKg += Math.max(0, mEvapTotal) * (this.dtS / 3600);
+      this.cumulativePowderKg += Math.max(0, mPowder * scale) * (this.dtS / 3600);
+      this.cumulativeWaterEvapKg += Math.max(0, mEvapTotal * scale) * (this.dtS / 3600);
+      this.batchFeedTons += Math.max(0, feedFlow * scale) * (this.dtS / 3600000);
+      if (this.phase === 'PRODUCTION' && productStatus === 'OFF_SPEC_REWORK') {
+        this.recoveryTankLevelPct = Math.min(95, this.recoveryTankLevelPct + 0.04 * this.dtS);
+      }
+      if (this.phase === 'PRODUCTION' && mStackLoss > 0) {
+        this.reworkHopperLevelPct = Math.min(95, this.reworkHopperLevelPct + ((mStackLoss * scale * this.dtS) / 3600) * 0.8);
+      }
+      if (this.hppTripped && !this.prevHppTripped) {
+        this.econTripEvents += 1;
+        this.econDowntimePenaltyCny += Number(eCfg.unplanned_trip_washout_cny ?? 45000);
+      }
+      this.prevHppTripped = this.hppTripped;
+      if (this.phase === 'PRODUCTION' && tExh < 75) {
+        this.wallWetTimerS += this.dtS;
+        if (this.wallWetTimerS > 30 && !this.wallWetPenalized) {
+          this.wallWetPenalized = true;
+          this.econWallWetEvents += 1;
+          this.econDowntimePenaltyCny += Number(eCfg.wall_buildup_washout_cny ?? 35000);
+        }
+      } else if (tExh >= 78) {
+        this.wallWetTimerS = 0;
+        this.wallWetPenalized = false;
+      }
+      if (this.phase === 'PRODUCTION') {
+        const dKg = Math.max(0, mPowder * scale) * (this.dtS / 3600);
+        const valKg = Number(recipe.powder_value_cny_per_kg ?? 48);
+        if (productStatus === 'OFF_SPEC_REWORK') {
+          this.econOffSpecKg += dKg;
+          this.econReworkLossCny += dKg * valKg * Number(eCfg.rework_loss_fraction ?? 0.35);
+        } else {
+          this.econOnSpecKg += dKg;
+          this.econOnSpecCny += dKg * valKg;
+        }
+        const steamTons = (hpSteamFlowKgh / 1000) * (this.dtS / 3600);
+        const elecKwh = Number(eCfg.base_fan_pump_kw ?? 185) * scale * (this.dtS / 3600);
+        this.econEnergyCostCny += steamTons * Number(eCfg.steam_cost_cny_per_ton ?? 260) + elecKwh * Number(eCfg.electricity_cost_cny_per_kwh ?? 0.72);
+      }
     }
+
+    this.economicsState = {
+      training_only: true,
+      currency: String(eCfg.currency_symbol ?? '¥'),
+      on_spec_powder_kg: roundN(this.econOnSpecKg, 2),
+      off_spec_rework_kg: roundN(this.econOffSpecKg, 2),
+      on_spec_value_cny: roundN(this.econOnSpecCny, 2),
+      rework_loss_cny: roundN(this.econReworkLossCny, 2),
+      energy_cost_cny: roundN(this.econEnergyCostCny, 2),
+      downtime_penalty_cny: roundN(this.econDowntimePenaltyCny, 2),
+      total_mistake_cost_cny: roundN(this.econReworkLossCny + this.econDowntimePenaltyCny, 2),
+      trip_events: this.econTripEvents,
+      wall_wet_events: this.econWallWetEvents,
+    };
 
     // 10 core equipment running states
     if (this.phase === 'COLD_STANDBY') {
@@ -2234,7 +2473,7 @@ class LocalSimulatorRuntime {
     const pChPa = pChMbar * 100;
 
     this.pv = {
-      feed_flow_kgh: roundN(feedFlow, 2),
+      feed_flow_kgh: roundN(feedFlow * scale, 2),
       feed_ts_pct: roundN(feedTsActual, 2),
       feed_temp_c: roundN(feedTempActual, 2),
       balance_tank_level_pct: roundN(this.tankLevels[this.activeTank], 2),
@@ -2245,15 +2484,15 @@ class LocalSimulatorRuntime {
       hpp_lube_oil_pressure_bar: roundN(this.hppLubeBar[this.activeHpp], 2),
       hpp_tripped: this.hppTripped,
       hpp_speed_pct: roundN(hppSpeedPct, 2),
-      hpp_power_kw: roundN(hppPowerKw, 2),
+      hpp_power_kw: roundN(hppPowerKw * scale, 2),
       safety_interlock_warn: this.safetyInterlockWarn,
       droplet_smd_um: roundN(atom.smd, 2),
       atomization_index: roundN(atom.atomIdx, 2),
       active_nozzles: atom.nActive,
       effective_cd: roundN(atom.effCd, 4),
       main_air_temp_c: roundN(mainAirTemp, 2),
-      main_air_flow_kgh: roundN(mainAirFlow, 1),
-      exhaust_air_flow_kgh: roundN(mAirExh, 1),
+      main_air_flow_kgh: roundN(mainAirFlow * scale, 1),
+      exhaust_air_flow_kgh: roundN(mAirExh * scale, 1),
       chamber_pressure_mbar: roundN(pChMbar, 2),
       chamber_pressure_pa: roundN(pChPa, 2),
       chamber_pressure_mmh2o: roundN(pChPa / 9.80665, 2),
@@ -2266,17 +2505,17 @@ class LocalSimulatorRuntime {
       exhaust_humidity_g_kg: roundN(yExh * 1000, 2),
       wall_buildup_risk: this.wallBuildupRisk,
       sfb_air_temp_c: roundN(sfbAirTemp, 2),
-      sfb_air_flow_kgh: roundN(sfbAirFlow, 1),
+      sfb_air_flow_kgh: roundN(sfbAirFlow * scale, 1),
       sfb_bed_temp_c: roundN(tPSfb, 2),
       sfb_lower_temp_c: roundN(sfbLower, 2),
       sfb_upper_temp_c: roundN(sfbUpper, 2),
       sfb_temp_diff_c: roundN(sfbDiff, 2),
       sfb_bed_dp_mbar: roundN(sfbDpPa / 100, 2),
       sfb_dp_pa: roundN(sfbDpPa, 1),
-      vfb_air_flow_total_kgh: roundN(vfbFlow, 1),
-      vfb_z1_flow_kgh: roundN(mV1, 1),
-      vfb_z2_flow_kgh: roundN(mV2, 1),
-      vfb_z3_flow_kgh: roundN(mV3, 1),
+      vfb_air_flow_total_kgh: roundN(vfbFlow * scale, 1),
+      vfb_z1_flow_kgh: roundN(mV1 * scale, 1),
+      vfb_z2_flow_kgh: roundN(mV2 * scale, 1),
+      vfb_z3_flow_kgh: roundN(mV3 * scale, 1),
       vfb_z1_temp_c: roundN(vfbZ1Temp, 2),
       vfb_z2_temp_c: roundN(vfbZ2Temp, 2),
       vfb_z3_temp_c: roundN(vfbZ3Temp, 2),
@@ -2287,7 +2526,7 @@ class LocalSimulatorRuntime {
       powder_moisture_pct: roundN(Math.max(0, xFinal), 2),
       powder_outlet_temp_c: roundN(tPOut, 2),
       cyclone_dp_pa: roundN(cycloneDpPa, 1),
-      fines_return_flow_kgh: roundN(mFinesRet, 2),
+      fines_return_flow_kgh: roundN(mFinesRet * scale, 2),
       fines_line_pressure_kpa: roundN(finesLineKpa, 2),
       fines_line_a_pressure_mbar: roundN(fPA, 2),
       fines_line_b_pressure_mbar: roundN(fPB, 2),
@@ -2305,18 +2544,18 @@ class LocalSimulatorRuntime {
     };
 
     this.quality = {
-      dry_solids_kgh: roundN(mS, 2),
-      powder_production_kgh: roundN(mPowder, 2),
+      dry_solids_kgh: roundN(mS * scale, 2),
+      powder_production_kgh: roundN(mPowder * scale, 2),
       cumulative_powder_kg: roundN(this.cumulativePowderKg, 2),
-      water_evaporation_kgh: roundN(mEvapTotal, 2),
+      water_evaporation_kgh: roundN(mEvapTotal * scale, 2),
       cumulative_water_evap_kg: roundN(this.cumulativeWaterEvapKg, 2),
-      stack_powder_loss_kgh: roundN(mStackLoss, 2),
-      mass_balance_error_kgh: massBalanceError,
-      heater_duty_main_kw: roundN(qMainKw, 2),
-      heater_steam_main_kw: roundN(qSteamMainKw, 2),
-      heat_recovery_duty_kw: roundN(qHrKw, 2),
-      heater_duty_total_kw: roundN(qTotalKw, 2),
-      chamber_heat_loss_kw: roundN(qLossKw, 2),
+      stack_powder_loss_kgh: roundN(mStackLoss * scale, 2),
+      mass_balance_error_kgh: massBalanceError * scale,
+      heater_duty_main_kw: roundN(qMainKw * scale, 2),
+      heater_steam_main_kw: roundN(qSteamMainKw * scale, 2),
+      heat_recovery_duty_kw: roundN(qHrKw * scale, 2),
+      heater_duty_total_kw: roundN(qTotalKw * scale, 2),
+      chamber_heat_loss_kw: roundN(qLossKw * scale, 2),
       thermal_efficiency_pct: roundN(etaThermal, 2),
       specific_energy_kj_kg: roundN(specEnergy, 1),
       product_status: productStatus,
@@ -2329,8 +2568,12 @@ class LocalSimulatorRuntime {
       },
     };
 
-    // Build structured V0.2 subsystem dicts
-    this._lastThermalCache = { tAfterHr, qHrKw, qSteamMainKw, s1Pct, s2Pct, duplexDp, feedDensity, fPA, fPB, fPC, tBfOut, rhBfOut, mFinesRet, mStackLoss, sfbDpPa, sfbLower, sfbUpper, sfbDiff };
+    // Build structured V0.2 + V0.3 subsystem dicts
+    this._lastThermalCache = {
+      tAfterHr, qHrKw, qSteamMainKw, s1Pct, s2Pct, duplexDp, feedDensity, fPA, fPB, fPC,
+      tBfOut, rhBfOut, mFinesRet, mStackLoss, sfbDpPa, sfbLower, sfbUpper, sfbDiff,
+      yExhGKg: yExh * 1000, yBfGKg: yBf * 1000, tVfbExh,
+    };
     this._rebuildV02Subsystems();
   }
 
@@ -2341,6 +2584,7 @@ class LocalSimulatorRuntime {
     const vfbCfg = this.profile.vfb_zones;
     const recCfg = this.profile.recovery_train;
     const c = this._lastThermalCache;
+    const scale = Number(this.capacityScale || 1.0);
 
     const feedFlow = this.channels.feed_flow_kgh.value;
     const mainAirFlow = this.channels.main_air_flow_kgh.value;
@@ -2364,11 +2608,11 @@ class LocalSimulatorRuntime {
       intake_rh_pct: roundN(this.profile.ambient.rh_pct, 1),
       heat_recovery_pump_running: this.heatRecoveryPumpRunning,
       heat_recovery_out_temp_c: roundN(c.tAfterHr, 2),
-      heat_recovery_duty_kw: roundN(c.qHrKw, 2),
+      heat_recovery_duty_kw: roundN(c.qHrKw * scale, 2),
       main_steam_iso_open: this.mainSteamIsoOpen,
       steam_valve_s1_pct: roundN(c.s1Pct, 1),
       steam_valve_s2_pct: roundN(c.s2Pct, 1),
-      main_steam_duty_kw: roundN(c.qSteamMainKw, 2),
+      main_steam_duty_kw: roundN(c.qSteamMainKw * scale, 2),
       nozzle_protect_fan_running: this.nozzleProtectFanRunning,
       nozzle_protect_fan_vfd_pct: roundN(this.nozzleProtectFanRunning ? atCfg.nozzle_protect_fan.nominal_vfd_pct : 0, 1),
       nozzle_protect_damper_pct: roundN(this.nozzleProtectFanRunning ? atCfg.nozzle_protect_fan.nominal_damper_pct : 0, 1),
@@ -2391,14 +2635,16 @@ class LocalSimulatorRuntime {
       const hpCfg = idx === 1 ? ftCfg.hpp_pumps.hpp_1 : ftCfg.hpp_pumps.hpp_2;
 
       const isActTank = idx === this.activeTank && this.feedMedium === 'PRODUCT' && this.phase === 'PRODUCTION';
+      const tkStatus = isActTank ? 'IN_USE' : this.tankLevels[idx] > 10 ? 'STANDBY' : 'IDLE';
       tanks[k] = {
         tag: tkCfg.tag,
         level_pct: roundN(this.tankLevels[idx], 2),
+        status: tkStatus,
         agitator_running: this.tankAgitators[idx],
         agitator_vfd_pct: roundN(this.tankAgitators[idx] ? tkCfg.nominal_agitator_vfd_pct : 0, 1),
         outlet_valve_open: isActTank,
         cip_spray_active: false,
-        inflow_kgh: roundN(this.tankInflowsKgh[idx], 1),
+        inflow_kgh: roundN(this.tankInflowsKgh[idx] * scale, 1),
       };
 
       const isActLine = idx === this.activeLine;
@@ -2431,7 +2677,7 @@ class LocalSimulatorRuntime {
         fIn = fpBar;
         fDp = c.duplexDp;
         fOut = Math.max(0, fIn - fDp);
-        fFlow = feedFlow;
+        fFlow = feedFlow * scale;
         fDens = c.feedDensity;
       } else if (fpRun) {
         fIn = fpBar;
@@ -2465,6 +2711,15 @@ class LocalSimulatorRuntime {
       };
     }
 
+    const isCollecting = this.phase === 'PRODUCTION' && this.quality?.product_status === 'OFF_SPEC_REWORK';
+    const cipStatus = this.phase === 'COLD_STANDBY' ? 'FREE' : 'INTLOCK';
+    const cipList = (this.profile.cip_programs || []).map((p) => ({
+      id: p.id,
+      label_en: p.label_en,
+      label_zh: p.label_zh,
+      status: cipStatus,
+    }));
+
     this.feedTrainState = {
       active_tank: this.activeTank,
       active_line: this.activeLine,
@@ -2473,7 +2728,16 @@ class LocalSimulatorRuntime {
       water_supply_valve_open: this.waterSupplyValveOpen,
       cip_active: this.cipActive,
       feed_medium: this.feedMedium,
+      batch_feed_tons: roundN(this.batchFeedTons, 4),
       tanks,
+      recovery_tank: {
+        tag: this.profile.recovery_tank?.tag || 'TK-203',
+        level_pct: roundN(this.recoveryTankLevelPct, 2),
+        n2_blanket: Boolean(this.profile.recovery_tank?.n2_blanket ?? true),
+        status: isCollecting ? 'COLLECTING' : 'IDLE',
+        agitator_running: isCollecting,
+      },
+      cip_programs: cipList,
       transfer_pumps: transferPumps,
       hpex,
       duplex_filters: duplexFilters,
@@ -2515,7 +2779,7 @@ class LocalSimulatorRuntime {
         fan_running: this.vfbFansRunning,
         fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zAb.nominal_fan_vfd_pct * (mV1 / zAb.nominal_flow_kgh), 0, 100) : 0, 1),
         steam_valve_pct: roundN(this.vfbHeatEnabled ? clip((zAb.nominal_steam_pct ?? 48) * Math.max(0, this.pv.vfb_z1_temp_c - tIn) / 58, 0, 100) : 0, 1),
-        flow_kgh: roundN(mV1, 1),
+        flow_kgh: roundN(mV1 * scale, 1),
         temp_c: this.pv.vfb_z1_temp_c,
         bed_dp_mbar: roundN(this.vfbFansRunning ? zAb.nominal_bed_dp_mbar * (mV1 / zAb.nominal_flow_kgh) ** 1.5 : 0, 2),
         exit_moisture_pct: this.pv.vfb_z1_moisture_pct,
@@ -2524,7 +2788,7 @@ class LocalSimulatorRuntime {
         fan_running: this.vfbFansRunning,
         fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zC.nominal_fan_vfd_pct * (mV2 / zC.nominal_flow_kgh), 0, 100) : 0, 1),
         steam_valve_pct: roundN(this.vfbHeatEnabled ? clip((zC.nominal_steam_pct ?? 35) * Math.max(0, this.pv.vfb_z2_temp_c - tIn) / 38, 0, 100) : 0, 1),
-        flow_kgh: roundN(mV2, 1),
+        flow_kgh: roundN(mV2 * scale, 1),
         temp_c: this.pv.vfb_z2_temp_c,
         bed_dp_mbar: roundN(this.vfbFansRunning ? zC.nominal_bed_dp_mbar * (mV2 / zC.nominal_flow_kgh) ** 1.5 : 0, 2),
         exit_moisture_pct: this.pv.vfb_z2_moisture_pct,
@@ -2533,7 +2797,7 @@ class LocalSimulatorRuntime {
         fan_running: this.vfbFansRunning,
         fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zD.nominal_fan_vfd_pct * (mV3 / zD.nominal_flow_kgh), 0, 100) : 0, 1),
         cw_valve_pct: roundN(this.vfbHeatEnabled ? clip((zD.nominal_cw_valve_pct ?? 42) * Math.max(0.2, (32 - this.pv.vfb_z3_temp_c) / 10), 0, 100) : 0, 1),
-        flow_kgh: roundN(mV3, 1),
+        flow_kgh: roundN(mV3 * scale, 1),
         temp_c: this.pv.vfb_z3_temp_c,
         bed_dp_mbar: roundN(this.vfbFansRunning ? zD.nominal_bed_dp_mbar * (mV3 / zD.nominal_flow_kgh) ** 1.5 : 0, 2),
         exit_moisture_pct: this.pv.powder_moisture_pct,
@@ -2547,14 +2811,17 @@ class LocalSimulatorRuntime {
     const mAirExh = mainAirFlow + sfbAirFlow;
     const cyP = this.exhaustFanRunning ? recCfg.cyclones.primary_nominal_dp_mbar * (mAirExh / 42000) ** 2 : 0;
     const cyV = this.vfbFansRunning ? recCfg.cyclones.vfb_nominal_dp_mbar * (vfbFlow / 11000) ** 2 : 0;
+    const cyPrimT = this.exhaustFanRunning ? roundN(this.pv.exhaust_temp_c - 1.2, 2) : roundN(this.outsideTempC, 2);
+    const cyVfbT = this.vfbFansRunning ? roundN((c.tVfbExh ?? 51.8) - 0.8, 2) : roundN(this.outsideTempC, 2);
     const fl = recCfg.fines_transport_lines;
     this.recoveryTrainState = {
+      exhaust_abs_humidity_g_kg: roundN(c.yExhGKg ?? 44.55, 2),
       cyclones: [
-        { id: 1, tag: 'CY-1', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
-        { id: 2, tag: 'CY-2', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
-        { id: 3, tag: 'CY-3', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
-        { id: 4, tag: 'CY-4', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
-        { id: 5, tag: 'CY-5', role: 'VFB', dp_mbar: roundN(cyV, 2), rotary_valve_running: this.transportRunning },
+        { id: 1, tag: 'CY-1', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), exit_temp_c: cyPrimT, rotary_valve_running: this.transportRunning },
+        { id: 2, tag: 'CY-2', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), exit_temp_c: cyPrimT, rotary_valve_running: this.transportRunning },
+        { id: 3, tag: 'CY-3', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), exit_temp_c: cyPrimT, rotary_valve_running: this.transportRunning },
+        { id: 4, tag: 'CY-4', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), exit_temp_c: cyPrimT, rotary_valve_running: this.transportRunning },
+        { id: 5, tag: 'CY-5', role: 'VFB', dp_mbar: roundN(cyV, 2), exit_temp_c: cyVfbT, rotary_valve_running: this.transportRunning },
       ],
       rotary_valves: {
         'RV-1': this.transportRunning,
@@ -2572,7 +2839,7 @@ class LocalSimulatorRuntime {
           heater_temp_c: roundN(this.transportRunning ? fl.line_a.nominal_heater_temp_c : this.outsideTempC, 1),
           pressure_mbar: roundN(c.fPA, 2),
           divert: this.finesDivert.line_a,
-          flow_kgh: roundN(c.mFinesRet * fl.line_a.solids_share, 2),
+          flow_kgh: roundN(c.mFinesRet * scale * fl.line_a.solids_share, 2),
         },
         line_b: {
           blower_tag: fl.line_b.blower_tag,
@@ -2581,7 +2848,7 @@ class LocalSimulatorRuntime {
           heater_temp_c: roundN(this.transportRunning ? fl.line_b.nominal_heater_temp_c : this.outsideTempC, 1),
           pressure_mbar: roundN(c.fPB, 2),
           divert: this.finesDivert.line_b,
-          flow_kgh: roundN(c.mFinesRet * fl.line_b.solids_share, 2),
+          flow_kgh: roundN(c.mFinesRet * scale * fl.line_b.solids_share, 2),
         },
         line_c: {
           blower_tag: fl.line_c.blower_tag,
@@ -2590,7 +2857,7 @@ class LocalSimulatorRuntime {
           heater_temp_c: roundN(this.transportRunning ? fl.line_c.nominal_heater_temp_c : this.outsideTempC, 1),
           pressure_mbar: roundN(c.fPC, 2),
           divert: this.finesDivert.line_c,
-          flow_kgh: roundN(c.mFinesRet * fl.line_c.solids_share, 2),
+          flow_kgh: roundN(c.mFinesRet * scale * fl.line_c.solids_share, 2),
         },
       },
       bag_filter: {
@@ -2603,8 +2870,11 @@ class LocalSimulatorRuntime {
         bottom_temp_c: this.pv.bagfilter_bottom_temp_c,
         outlet_temp_c: this.pv.bagfilter_outlet_temp_c,
         outlet_rh_pct: this.pv.bagfilter_outlet_rh_pct,
+        outlet_abs_humidity_g_kg: roundN(c.yBfGKg ?? 38.2, 2),
         rework_rotary_running: this.transportRunning,
-        rework_flow_kgh: roundN(c.mStackLoss, 2),
+        rework_transport_running: this.transportRunning,
+        rework_hopper_level_pct: roundN(this.reworkHopperLevelPct, 2),
+        rework_flow_kgh: roundN(c.mStackLoss * scale, 2),
       },
       exhaust_fan: {
         tag: recCfg.exhaust_stack.fan_tag,
@@ -3100,6 +3370,8 @@ class LocalSimulatorRuntime {
     const dTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const reportId = `rpt_${dTag}_${String(this.reportCounter).padStart(3, '0')}`;
 
+    const rec = this._activeRecipe();
+    const tmpl = this.profile.tower_templates?.catalog?.[this.towerTemplateId] || {};
     const report = {
       report_id: reportId,
       training_only: true,
@@ -3109,6 +3381,16 @@ class LocalSimulatorRuntime {
       scenario_code: sc.code || sc.id,
       scenario_title_en: sc.title_en || sc.id,
       scenario_title_zh: sc.title_zh || sc.id,
+      plant_context: {
+        recipe_id: this.recipeId,
+        recipe_label_en: rec.label_en || this.recipeId,
+        recipe_label_zh: rec.label_zh || this.recipeId,
+        tower_template_id: this.towerTemplateId,
+        tower_label_en: tmpl.label_en || this.towerTemplateId,
+        tower_label_zh: tmpl.label_zh || this.towerTemplateId,
+        capacity_scale: roundN(this.capacityScale, 3),
+      },
+      economics: deepClone(this.economicsState),
       total_score: totalScore,
       max_score: maxScore,
       grade: gradeInfo.grade,
@@ -3609,6 +3891,73 @@ class LocalSimulatorRuntime {
     return this.initializeSession(scId, this.operatorName, {}, false, preset);
   }
 
+  applyRecipe(recipeId) {
+    const rec = this.profile.recipes?.catalog?.[recipeId];
+    if (!rec) throw new Error(`Unknown recipe_id '${recipeId}'`);
+    this.recipeId = recipeId;
+    this.applySetpoints({
+      feed_ts_pct: rec.feed_ts_pct,
+      main_air_temp_c: rec.main_air_temp_c,
+      exhaust_temp_sp_c: rec.exhaust_temp_sp_c,
+      sfb_air_temp_c: rec.sfb_air_temp_c,
+    });
+    this._logEvent(
+      'OPERATOR',
+      'RECIPE_CHANGE',
+      `Active recipe switched to ${rec.label_en}`,
+      `产品配方切换为 ${rec.label_zh}`,
+      { recipe_id: recipeId, ...rec }
+    );
+    return this.getStateSnapshot();
+  }
+
+  applyTowerTemplate(templateId) {
+    const tmpl = this.profile.tower_templates?.catalog?.[templateId];
+    if (!tmpl) throw new Error(`Unknown template_id '${templateId}'`);
+    this.towerTemplateId = templateId;
+    this.capacityScale = Number(tmpl.capacity_scale ?? 1.0);
+    const yAmb = humidityRatioFromTRh(this.intakeTempC, this.profile.ambient.rh_pct, this.profile.physical_constants.p_atm_kpa);
+    this._publishState(
+      Number(this.pv.feed_ts_pct ?? this.setpoints.feed_ts_pct),
+      Number(this.pv.feed_temp_c ?? this.setpoints.feed_temp_c),
+      String(this.setpoints.nozzle_config),
+      clip(this.activeFaults.clog_severity, 0, 0.45),
+      { y_amb: yAmb },
+      false
+    );
+    this._logEvent(
+      'OPERATOR',
+      'TOWER_TEMPLATE_CHANGE',
+      `Tower capacity template switched to ${tmpl.label_en} (${this.capacityScale}x)`,
+      `干燥塔产能规格切换为 ${tmpl.label_zh}（${this.capacityScale}x）`,
+      { template_id: templateId, ...tmpl }
+    );
+    return this.getStateSnapshot();
+  }
+
+  applyInstructorFaults(faults = null, clearAll = false) {
+    if (clearAll) this.instructorFaults = this._emptyInstructorFaults();
+    if (faults) {
+      for (const [k, v] of Object.entries(faults)) {
+        if (!(k in this.instructorFaults)) throw new Error(`Unknown instructor fault key '${k}'`);
+        this.instructorFaults[k] = Number(v);
+      }
+    }
+    this._logEvent(
+      'SCENARIO',
+      'INSTRUCTOR_FAULT',
+      clearAll && !faults ? 'Instructor cleared all live faults.' : 'Instructor live fault injection updated.',
+      clearAll && !faults ? '教官已清除全部实时注入故障。' : '教官实时故障注入已更新。',
+      { active_faults: { ...this.instructorFaults }, clear_all: Boolean(clearAll) }
+    );
+    return this.getStateSnapshot();
+  }
+
+  triggerAlarmTest() {
+    this._logEvent('ALARM', 'ALARM_TEST', 'ALARM_TEST: Horn & indicator lamp test OK', 'ALARM_TEST：声光报警器与盘面指示灯自检正常', { status: 'OK' });
+    return this.getStateSnapshot();
+  }
+
   // -------------------------------------------------------------------------
   // State Snapshot & Queries
   // -------------------------------------------------------------------------
@@ -3664,6 +4013,14 @@ class LocalSimulatorRuntime {
         preset: this.preset,
         phase: this.phase,
         selected: { ...this.selected },
+        recipe_id: this.recipeId,
+        tower_template_id: this.towerTemplateId,
+        capacity_scale: roundN(this.capacityScale, 3),
+      },
+      utilities: deepClone(this.utilitiesState),
+      economics: deepClone(this.economicsState),
+      instructor: {
+        active_faults: { ...this.instructorFaults },
       },
       air_train: deepClone(this.airTrainState),
       feed_train: deepClone(this.feedTrainState),
@@ -3896,6 +4253,37 @@ export class ScadaClient {
 
   setPreset(preset) {
     return this.applyPreset(preset);
+  }
+
+  // ---- V0.3 Pitch Edition Methods ----
+  async setRecipe(recipe_id) {
+    const snap = this.runtime.applyRecipe(recipe_id);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setTowerTemplate(template_id) {
+    const snap = this.runtime.applyTowerTemplate(template_id);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setInstructorFaults(faultsOrPayload = null, clearAllArg = false) {
+    let faults = faultsOrPayload;
+    let clearAll = Boolean(clearAllArg);
+    if (faultsOrPayload && typeof faultsOrPayload === 'object' && ('faults' in faultsOrPayload || 'clear_all' in faultsOrPayload)) {
+      faults = faultsOrPayload.faults ?? null;
+      clearAll = Boolean(faultsOrPayload.clear_all);
+    }
+    const snap = this.runtime.applyInstructorFaults(faults, clearAll);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async triggerAlarmTest() {
+    const snap = this.runtime.triggerAlarmTest();
+    this._emitState(snap);
+    return snap;
   }
 
   // ---- Trends, Alarms, Events, Training & Report Exports ----

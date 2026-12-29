@@ -193,7 +193,7 @@ export class OverviewPage {
                 <text x="213" y="44" fill="#10b981" font-size="8.5" text-anchor="middle" class="mono" id="ov-hr-temp">37.7°C</text>
                 <text x="213" y="106" fill="#647b96" font-size="8.5" text-anchor="middle" class="mono">HX-102</text>
                 <circle id="ov-pp102-ring" cx="176" cy="102" r="7" fill="#0d1520" stroke="#10b981" stroke-width="1.3"/>
-                <text x="155" y="106" fill="#647b96" font-size="8" class="mono">PP-102</text>
+                <text x="164" y="105" fill="#8da2bc" font-size="8" text-anchor="end" class="mono">PP-102</text>
 
                 <!-- Main Steam Heater HX-103 + XV-103 + S1/S2 Steam Valves -->
                 <rect x="248" y="48" width="66" height="48" rx="3" fill="#241b13" stroke="#f59e0b" stroke-width="1.5"/>
@@ -237,6 +237,24 @@ export class OverviewPage {
                 <g class="eq-alarm-badge">
                   <circle class="eq-alarm-dot" cx="476" cy="24" r="5" fill="#f59e0b"/>
                 </g>
+              </g>
+
+              <!-- ===================== 1B. MINI DUAL BALANCE TANKS (TK-201 / TK-202 -> JUMP PAGE 02) ===================== -->
+              <g class="hpp-jump-node" id="ov-tanks-jump" title="${t('ov.jump_feed_hint')}">
+                <rect class="hpp-jump-outline" x="142" y="130" width="126" height="122" rx="5" fill="#131e2c" stroke="#3b5a7a" stroke-width="1.3"/>
+                <text x="150" y="145" fill="#38bdf8" font-size="8.5" font-weight="700" class="mono">TANKS ↗ 02</text>
+                <!-- Mini TK-201 -->
+                <rect x="154" y="154" width="44" height="66" rx="3" fill="#0c131d" stroke="#475569" stroke-width="1.2"/>
+                <rect id="ov-mini-tk1-fill" x="156" y="180" width="40" height="38" rx="1" fill="#eab308" opacity="0.72"/>
+                <text x="176" y="196" fill="#e6edf5" font-size="9" font-weight="700" text-anchor="middle" class="mono" id="ov-mini-tk1-lvl">65%</text>
+                <text x="176" y="234" fill="#8da2bc" font-size="8" font-weight="700" text-anchor="middle" class="mono">TK-201</text>
+                <text x="176" y="245" fill="#647b96" font-size="7" text-anchor="middle" class="mono" id="ov-mini-tk1-st">STBY</text>
+                <!-- Mini TK-202 -->
+                <rect x="210" y="154" width="44" height="66" rx="3" fill="#0c131d" stroke="#10b981" stroke-width="1.4" id="ov-mini-tk2-shell"/>
+                <rect id="ov-mini-tk2-fill" x="212" y="182" width="40" height="36" rx="1" fill="#eab308" opacity="0.85"/>
+                <text x="232" y="196" fill="#e6edf5" font-size="9" font-weight="700" text-anchor="middle" class="mono" id="ov-mini-tk2-lvl">60%</text>
+                <text x="232" y="234" fill="#e6edf5" font-size="8" font-weight="700" text-anchor="middle" class="mono">TK-202</text>
+                <text x="232" y="245" fill="#10b981" font-size="7" text-anchor="middle" class="mono" id="ov-mini-tk2-st">IN_USE</text>
               </g>
 
               <!-- ===================== 2. TOP CENTER DUAL HPP JUMP HEADER ===================== -->
@@ -287,10 +305,11 @@ export class OverviewPage {
                 <text class="pid-tag-label" x="640" y="189">PT-301 Vac</text>
                 <text class="pid-tag-val cyan" id="ov-pt301" x="640" y="205" font-size="10.5">-1.20 mbar</text>
 
-                <!-- Exhaust RH & Stage 1 Exit X -->
-                <rect class="pid-tag-box" x="526" y="176" width="84" height="36"/>
-                <text class="pid-tag-label" x="532" y="189">Exhaust RH</text>
-                <text class="pid-tag-val" id="ov-exh-rh" x="532" y="205" font-size="10.5">11.7 %</text>
+                <!-- Exhaust RH & Absolute Humidity (g/kg) -->
+                <rect class="pid-tag-box" x="524" y="174" width="88" height="48"/>
+                <text class="pid-tag-label" x="530" y="186">Exhaust RH / g/kg</text>
+                <text class="pid-tag-val" id="ov-exh-rh" x="530" y="201" font-size="10">11.7 %</text>
+                <text class="pid-tag-val cyan" id="ov-exh-hum" x="530" y="216" font-size="9.5">44.6 g/kg</text>
 
                 <rect class="pid-tag-box" x="556" y="256" width="94" height="34"/>
                 <text class="pid-tag-label" x="603" y="269" text-anchor="middle">Stage-1 Exit X</text>
@@ -568,10 +587,11 @@ export class OverviewPage {
                 <text x="1175" y="248" fill="#10b981" font-size="10.5" font-weight="700" class="mono" id="ov-bf-bot-t">52.0 °C</text>
                 <text x="1175" y="264" fill="#647b96" font-size="8" class="mono" id="ov-bf-bot-st">HX-502 / FN-502 ON</text>
 
-                <!-- Outlet Exhaust Temp & %RH -->
-                <rect class="pid-tag-box" x="1168" y="76" width="110" height="44"/>
-                <text class="pid-tag-label" x="1174" y="89">BF Out T / %RH</text>
-                <text class="pid-tag-val" id="ov-bf-out" x="1174" y="109" font-size="10">76.9°C · 13.8%</text>
+                <!-- Outlet Exhaust Temp, %RH & Absolute Humidity (g/kg) -->
+                <rect class="pid-tag-box" x="1166" y="70" width="114" height="52"/>
+                <text class="pid-tag-label" x="1172" y="83">BF Out T / RH / g/kg</text>
+                <text class="pid-tag-val" id="ov-bf-out" x="1172" y="99" font-size="10">76.9°C · 13.8%</text>
+                <text class="pid-tag-val cyan" id="ov-bf-hum" x="1172" y="114" font-size="9.5">38.2 g/kg</text>
 
                 <!-- 5-Valve Backflush Manifold XV-503-1..5 -->
                 <rect x="1286" y="142" width="76" height="96" rx="4" fill="#111b28" stroke="#2c4058"/>
@@ -596,12 +616,19 @@ export class OverviewPage {
                 <line id="ov-stack-dmp" x1="1310" y1="37" x2="1338" y2="37" stroke="#10b981" stroke-width="2.5"/>
                 <text x="1324" y="15" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">XV-501A/B STACK</text>
 
-                <!-- Rework Cyclone CY-RW -->
-                <path d="M 1068 468 L 1128 468 L 1128 508 L 1106 566 L 1090 566 L 1068 508 Z"
+                <!-- Rework Cyclone CY-RW + Rework Hopper TK-501 -->
+                <path d="M 1068 468 L 1128 468 L 1128 504 L 1106 558 L 1090 558 L 1068 504 Z"
                       fill="#162130" stroke="#446080" stroke-width="1.4"/>
-                <text x="1098" y="486" fill="#8da2bc" font-size="8.5" font-weight="700" text-anchor="middle">CY-RW</text>
-                <text x="1098" y="502" fill="#e6edf5" font-size="9" font-weight="700" text-anchor="middle" class="mono" id="ov-rw-flow">1.1 kg/h</text>
-                <text x="1098" y="582" fill="#647b96" font-size="8" text-anchor="middle" class="mono">REWORK</text>
+                <text x="1098" y="485" fill="#8da2bc" font-size="8.5" font-weight="700" text-anchor="middle">CY-RW</text>
+                <text x="1098" y="500" fill="#e6edf5" font-size="9" font-weight="700" text-anchor="middle" class="mono" id="ov-rw-flow">1.1 kg/h</text>
+
+                <!-- Rework Hopper TK-501 -->
+                <rect x="1044" y="568" width="108" height="62" rx="4" fill="#131f2e" stroke="#3c5674" stroke-width="1.3"/>
+                <text x="1052" y="582" fill="#8da2bc" font-size="8" font-weight="700" class="mono">TK-501 REWORK</text>
+                <rect x="1052" y="588" width="92" height="10" rx="2" fill="#0b1119" stroke="#334a66"/>
+                <rect id="ov-tk501-fill" x="1053" y="589" width="22" height="8" rx="1" fill="#eab308"/>
+                <text x="1052" y="612" fill="#e6edf5" font-size="9" font-weight="700" class="mono">Lvl: <tspan id="ov-tk501-lvl" fill="#38bdf8">24.0%</tspan></text>
+                <text x="1052" y="624" fill="#8da2bc" font-size="8" class="mono">Trans: <tspan id="ov-tk501-tr" fill="#10b981">ON</tspan></text>
 
                 <g class="eq-alarm-badge">
                   <circle class="eq-alarm-dot" cx="1144" cy="94" r="5" fill="#ef4444"/>
@@ -697,9 +724,11 @@ export class OverviewPage {
       });
     });
 
-    // Click top Dual HPP Summary Header -> jump straight to Page 02 (Feed & HPP Train)
-    this.container.querySelector('#ov-hpp-jump')?.addEventListener('click', () => {
-      if (this.onNavigate) this.onNavigate('feed_train');
+    // Click top Dual HPP Summary Header or Mini Balance Tanks -> jump straight to Page 02 (Feed & HPP Train)
+    ['#ov-hpp-jump', '#ov-tanks-jump'].forEach((sel) => {
+      this.container.querySelector(sel)?.addEventListener('click', () => {
+        if (this.onNavigate) this.onNavigate('feed_train');
+      });
     });
   }
 
@@ -846,7 +875,32 @@ export class OverviewPage {
     const vacSev = this._severityClass(chVac, alarmsCfg.chamber_pressure_mbar);
     this._setText('ov-pt301', `${fmt(chVac, 2)} mbar`, vacSev === 'ok' ? 'cyan' : vacSev);
     this._setText('ov-exh-rh', `${fmt(pv.exhaust_rh_pct, 1)} %`, this._severityClass(pv.exhaust_rh_pct, alarmsCfg.exhaust_rh_pct));
+    const exhHum = rec.exhaust_abs_humidity_g_kg ?? pv.exhaust_humidity_g_kg ?? 44.6;
+    this._setText('ov-exh-hum', `${fmt(exhHum, 1)} g/kg`, 'cyan');
     this._setText('ov-x-ch', `${fmt(pv.chamber_exit_moisture_pct, 2)} %`);
+
+    // Mini Dual Balance Tanks (TK-201 / TK-202)
+    [1, 2].forEach((n) => {
+      const tk = ft.tanks?.[String(n)] || {
+        level_pct: n === 2 ? pv.active_tank_level_pct ?? pv.balance_tank_level_pct ?? 60 : 65,
+        status: (ft.active_tank ?? 2) === n ? 'IN_USE' : 'STANDBY',
+      };
+      const lvl = Math.max(0, Math.min(100, Number(tk.level_pct ?? 0)));
+      const h = Math.round((lvl / 100) * 62);
+      const fillEl = this.container.querySelector(`#ov-mini-tk${n}-fill`);
+      if (fillEl) {
+        fillEl.setAttribute('y', String(218 - h));
+        fillEl.setAttribute('height', String(h));
+        fillEl.setAttribute('fill', lvl <= 6 ? '#ef4444' : lvl <= 20 ? '#f59e0b' : '#eab308');
+      }
+      this._setText(`ov-mini-tk${n}-lvl`, `${fmt(lvl, 0)}%`);
+      const st = tk.status || ((ft.active_tank ?? 2) === n ? 'IN_USE' : 'STANDBY');
+      const stEl = this.container.querySelector(`#ov-mini-tk${n}-st`);
+      if (stEl) {
+        stEl.textContent = st;
+        stEl.setAttribute('fill', st === 'IN_USE' ? '#10b981' : '#8da2bc');
+      }
+    });
 
     const lampDot = this.container.querySelector('#ov-lamp-dot');
     if (lampDot) lampDot.setAttribute('fill', cs.inspection_lamp_on === false ? '#334155' : '#fef08a');
@@ -991,7 +1045,21 @@ export class OverviewPage {
     this._setText('ov-bf-bot-t', `${fmt(bfBot, 1)} °C`, bfBotSev === 'ok' ? 'emerald' : bfBotSev);
     this._setText('ov-bf-bot-st', `HX/FN-502 ${bf.bottom_heater_running === false ? 'OFF' : 'ON'}`);
     this._setText('ov-bf-out', `${fmt(bfOutT, 1)}°C · ${fmt(bfOutRh, 1)}%`);
+    const bfHum = bf.outlet_abs_humidity_g_kg ?? (Number(rec.exhaust_abs_humidity_g_kg ?? pv.exhaust_humidity_g_kg ?? 44.6) * 0.86);
+    this._setText('ov-bf-hum', `${fmt(bfHum, 1)} g/kg`, 'cyan');
     this._setText('ov-rw-flow', `${fmt(bf.rework_flow_kgh ?? quality.stack_powder_loss_kgh ?? 1.06, 2)} kg/h`);
+
+    // Rework Hopper TK-501
+    const rwLvl = Math.max(0, Math.min(100, Number(bf.rework_hopper_level_pct ?? 24.0)));
+    const rwFill = this.container.querySelector('#ov-tk501-fill');
+    if (rwFill) rwFill.setAttribute('width', String(Math.round((rwLvl / 100) * 90)));
+    this._setText('ov-tk501-lvl', `${fmt(rwLvl, 1)}%`);
+    const rwTrans = bf.rework_transport_running !== false;
+    const rwTrEl = this.container.querySelector('#ov-tk501-tr');
+    if (rwTrEl) {
+      rwTrEl.textContent = rwTrans ? t('common.on') : t('common.off');
+      rwTrEl.setAttribute('fill', rwTrans ? '#10b981' : '#647b96');
+    }
 
     const exhFan = rec.exhaust_fan || {};
     this._setRing('ov-fn501-ring', exhFan.running !== false && airRunning);

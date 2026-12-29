@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MSD Spray Dryer Simulator — Full-Plant SCADA HMI V0.2</title>
+  <title>MSD Spray Dryer Simulator — SCADA HMI V0.3 Pitch Edition</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='4' fill='%231a2636' stroke='%2338bdf8' stroke-width='1.8'/%3E%3Cpath d='M9 7h10v7l-5 7-5-7V7z' fill='none' stroke='%23e6edf5' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cline x1='14' y1='5' x2='14' y2='11' stroke='%2338bdf8' stroke-width='1.6'/%3E%3Ccircle cx='14' cy='14' r='1.7' fill='%2310b981'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="css/scada.css" />
 </head>
@@ -21,11 +21,11 @@
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title" data-i18n="app.title">通用全厂级喷雾干燥仿真系统 (MSD V0.2)</div>
+          <div class="brand-title" data-i18n="app.title">喷雾干燥模拟器 V0.3</div>
           <div class="brand-sub">
-            <span class="badge badge-training" data-i18n="app.training_badge">TRAINING ONLY · 教学仿真模型</span>
+            <span class="badge badge-training" data-i18n="app.training_badge">TRAINING ONLY · 教学</span>
             <span id="hdr-phase-badge" class="badge badge-phase production mono">PRODUCTION</span>
-            <span id="hdr-scenario-badge" class="badge badge-scenario">FREE · 稳态自由探索模式</span>
+            <span id="hdr-scenario-badge" class="badge badge-scenario">FREE</span>
             <span id="hdr-mode-badge" class="badge badge-mode">MANUAL</span>
           </div>
         </div>
@@ -56,8 +56,18 @@
         </div>
       </div>
 
-      <!-- Alarm Ticker, Link Status & Language Switch -->
+      <!-- V0.3 Pitch Tools, Theme Toggle, Alarm Ticker, Link Status & Language Switch -->
       <div class="header-right">
+        <button id="btn-pitch-tour" class="btn btn-sm btn-primary" data-i18n="hdr.pitch_tour">🎯 演示引导</button>
+        <button id="btn-instructor" class="btn btn-sm btn-amber" title="Instructor Fault Console">
+          <span data-i18n="hdr.instructor">👨‍🏫 教员台</span>
+          <span id="hdr-inst-badge" class="nav-badge warning hidden" style="margin-left:2px">0</span>
+        </button>
+        <button id="btn-arch-modal" class="btn btn-sm btn-ghost" data-i18n="hdr.architecture">🔒 架构说明</button>
+        <button id="btn-theme-toggle" class="btn btn-sm btn-ghost" title="Toggle Dark / Classic Light Theme">
+          <span id="theme-toggle-icon">☀</span>
+          <span id="theme-toggle-label" data-i18n="hdr.theme_classic">经典亮色</span>
+        </button>
         <button id="hdr-alarm-pill" class="alarm-pill normal" title="Jump to Alarm &amp; Event Log">
           <span class="alarm-dot"></span>
           <span id="hdr-alarm-text" class="alarm-pill-text">当前无活动报警</span>
@@ -69,6 +79,42 @@
         <button id="btn-lang-toggle" class="btn btn-sm btn-lang" title="Switch Language / 切换语言">EN / 中文</button>
       </div>
     </header>
+
+    <!-- V0.3 Plant Utilities, Recipe, Tower Scale & Cost-of-Mistake Strip -->
+    <div id="utility-bar" class="utility-bar">
+      <div class="utility-selectors">
+        <label class="util-select-group">
+          <span data-i18n="util.recipe">产品配方</span>
+          <select id="sel-recipe" class="util-select">
+            <option value="infant_formula" data-i18n="recipe.infant_formula">婴配乳粉 (48% TS)</option>
+            <option value="whole_milk" data-i18n="recipe.whole_milk">全脂乳粉 (50% TS)</option>
+            <option value="skim_milk" data-i18n="recipe.skim_milk">脱脂乳粉 (46% TS)</option>
+          </select>
+        </label>
+        <label class="util-select-group">
+          <span data-i18n="util.tower">塔型产能</span>
+          <select id="sel-tower" class="util-select">
+            <option value="msd_1500" data-i18n="tower.msd_1500">1.5 t/h MSD 基准</option>
+            <option value="msd_3000" data-i18n="tower.msd_3000">3.0 t/h 大型乳粉塔</option>
+            <option value="msd_5000" data-i18n="tower.msd_5000">5.0 t/h 旗舰婴配塔</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="utility-pills mono">
+        <span class="util-chip"><span class="util-k" data-i18n="util.soft_h2o">软化水</span> <strong id="u-soft">3.9 bar</strong></span>
+        <span class="util-chip"><span class="util-k" data-i18n="util.ro_h2o">RO纯水</span> <strong id="u-ro">4.0 bar</strong></span>
+        <span class="util-chip"><span class="util-k" data-i18n="util.hp_steam">高压蒸汽</span> <strong id="u-hp-st">15.8 bar · 2820 kg/h</strong></span>
+        <span class="util-chip"><span class="util-k" data-i18n="util.lp_steam">低压蒸汽</span> <strong id="u-lp-st">5.0 bar</strong></span>
+        <span class="util-chip"><span class="util-k" data-i18n="util.comp_air">压缩空气</span> <strong id="u-air">5.0 bar</strong></span>
+        <span class="util-chip"><span class="util-k" data-i18n="util.chw">冰水</span> <strong id="u-chw">7.5 °C</strong></span>
+      </div>
+
+      <button id="hdr-cost-pill" class="cost-pill ok" title="Jump to Page 05 Production Economics">
+        <span data-i18n="util.cost_label">返工/失误成本</span>:
+        <strong id="hdr-cost-val" class="mono">¥0</strong>
+      </button>
+    </div>
 
     <!-- 7-Page SCADA Navigation Bar -->
     <nav class="scada-nav" aria-label="SCADA Pages">
@@ -116,6 +162,20 @@
       <section id="page-training" class="scada-page"></section>
     </main>
 
+    <!-- V0.3 Global Persistent 34px Bottom Live Alarm Strip -->
+    <footer id="bottom-alarm-strip" class="bottom-alarm-strip normal" aria-live="polite">
+      <div class="bottom-alarm-left">
+        <span class="bottom-alarm-led"></span>
+        <span id="bottom-alarm-sev" class="status-pill normal hidden">NORMAL</span>
+        <span id="bottom-alarm-msg" class="bottom-alarm-msg">全厂运行正常 — 0 条活动报警</span>
+      </div>
+      <div class="bottom-alarm-actions">
+        <button id="btn-bar-ack" class="btn btn-sm btn-amber" disabled data-i18n="bar.ack_btn">错误确认 (Ack)</button>
+        <button id="btn-bar-test" class="btn btn-sm btn-ghost" data-i18n="bar.test_btn">报警测试</button>
+        <button id="btn-bar-goto-alarms" class="btn btn-sm btn-ghost" data-i18n="bar.goto_alarms">06 报警日志</button>
+      </div>
+    </footer>
+
     <!-- Equipment Detail Slide-Over Drawer (Contextual inspection) -->
     <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
     <aside id="equipment-drawer" class="equipment-drawer hidden" aria-label="Equipment Detail Drawer">
@@ -138,6 +198,18 @@
         <button id="drawer-close-footer" class="btn btn-sm btn-ghost" data-i18n="common.close">关闭</button>
       </div>
     </aside>
+
+    <!-- V0.3 Instructor Live Fault Console Drawer -->
+    <div id="inst-backdrop" class="drawer-backdrop hidden"></div>
+    <aside id="instructor-drawer" class="equipment-drawer instructor-drawer hidden" aria-label="Instructor Fault Console"></aside>
+
+    <!-- V0.3 Floating 3-Minute Guided Pitch Tour Card -->
+    <aside id="pitch-tour-card" class="pitch-tour-card hidden" aria-label="3-Minute Guided Pitch Tour"></aside>
+
+    <!-- V0.3 Offline / Private Architecture & V1.0 Roadmap Modal -->
+    <div id="arch-modal-backdrop" class="modal-backdrop hidden">
+      <div id="arch-modal" class="arch-modal" role="dialog" aria-modal="true"></div>
+    </div>
 
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>

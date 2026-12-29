@@ -13,7 +13,16 @@
  * - Dual 8-Lance Nozzle Manifolds (16 individually clickable pneumatic lance valves!)
  */
 
-import { t, pick, fmt, fmtInt } from '../i18n.js';
+import { t, pick, fmt, fmtInt, escapeHtml } from '../i18n.js';
+
+const DEFAULT_CIP_PROGRAMS = [
+  { id: 'cip_feed_sys', label_en: 'Feed System CIP', label_zh: '物料系统清洗', status: 'INTLOCK' },
+  { id: 'cip_single_tank', label_en: 'Single Balance Tank CIP', label_zh: '单罐清洗程序', status: 'INTLOCK' },
+  { id: 'cip_tank_loop', label_en: 'Dual Tank Loop CIP', label_zh: '物料罐组清洗', status: 'INTLOCK' },
+  { id: 'cip_lances', label_en: 'Feed Lines & Lances CIP', label_zh: '物料管线与喷枪清洗', status: 'INTLOCK' },
+  { id: 'cip_recovery', label_en: 'Recovery Tank & Line CIP', label_zh: '回收罐及管线清洗', status: 'INTLOCK' },
+  { id: 'cip_evap_hw', label_en: 'Evaporator Hot Water Flush', label_zh: '蒸发器热水罐清洗', status: 'INTLOCK' },
+];
 
 export class FeedTrainPage {
   constructor(container, { client, showToast, onSelectEquipment, onNavigate }) {
@@ -294,7 +303,7 @@ export class FeedTrainPage {
                   <rect x="234" y="146" width="40" height="22" rx="3" fill="#14202e" stroke="#475569"/>
                   <circle id="ft-ag1-dot" cx="244" cy="157" r="4" fill="#10b981"/>
                   <text id="ft-ag1-vfd" x="252" y="160" fill="#e6edf5" font-size="8" class="mono">45%</text>
-                  <text x="254" y="141" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">AG-201</text>
+                  <text x="228" y="160" fill="#8da2bc" font-size="8" text-anchor="end" class="mono">AG-201</text>
 
                   <!-- Tank 1 Body -->
                   <path class="eq-outline" id="ft-tk1-shell" d="M 196 180 L 312 180 L 312 318 L 270 348 L 238 348 L 196 318 Z"
@@ -326,7 +335,7 @@ export class FeedTrainPage {
                   <rect x="382" y="146" width="40" height="22" rx="3" fill="#14202e" stroke="#475569"/>
                   <circle id="ft-ag2-dot" cx="392" cy="157" r="4" fill="#10b981"/>
                   <text id="ft-ag2-vfd" x="400" y="160" fill="#e6edf5" font-size="8" class="mono">50%</text>
-                  <text x="402" y="141" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">AG-202</text>
+                  <text x="428" y="160" fill="#8da2bc" font-size="8" text-anchor="start" class="mono">AG-202</text>
 
                   <!-- Tank 2 Body -->
                   <path class="eq-outline" id="ft-tk2-shell" d="M 344 180 L 460 180 L 460 318 L 418 348 L 386 348 L 344 318 Z"
@@ -350,6 +359,25 @@ export class FeedTrainPage {
                   <!-- Outlet Isolation Valve XV-202 -->
                   <polygon id="ft-xv202" points="392,354 412,354 402,366 412,378 392,378 402,366" fill="#10b981" stroke="#34d399" stroke-width="1.3"/>
                   <text x="424" y="369" fill="#8da2bc" font-size="8" class="mono">XV-202</text>
+                </g>
+
+                <!-- RECOVERY / REWORK TANK 3 (TK-203) WITH N2 BLANKET -->
+                <g id="ft-tank3">
+                  <rect x="498" y="148" width="72" height="20" rx="3" fill="#112233" stroke="#38bdf8" stroke-width="1.1"/>
+                  <circle id="ft-tk203-ag" cx="508" cy="158" r="3.5" fill="#475569"/>
+                  <text x="518" y="161" fill="#38bdf8" font-size="8" font-weight="700" class="mono">N₂ BLANKET</text>
+
+                  <path class="eq-outline" id="ft-tk203-shell" d="M 488 184 L 580 184 L 580 318 L 548 348 L 520 348 L 488 318 Z"
+                        fill="#141e2b" stroke="#3b5a7a" stroke-width="1.6"/>
+                  <clipPath id="clip-tk203"><path d="M 490 186 L 578 186 L 578 317 L 547 346 L 521 346 L 490 317 Z"/></clipPath>
+                  <rect id="ft-tk203-fill" x="490" y="332" width="88" height="14" fill="url(#ft-water-grad)" clip-path="url(#clip-tk203)"/>
+
+                  <text x="534" y="203" fill="#e6edf5" font-size="9.5" font-weight="700" text-anchor="middle" class="mono">TK-203 · REC</text>
+                  <text id="ft-tk203-st" x="534" y="218" fill="#8da2bc" font-size="8" font-weight="700" text-anchor="middle" class="mono">IDLE</text>
+
+                  <rect class="pid-tag-box" x="496" y="268" width="76" height="34"/>
+                  <text id="ft-tk203-lvl" x="534" y="285" fill="#38bdf8" font-size="11.5" font-weight="700" text-anchor="middle" class="mono">8.5 %</text>
+                  <text x="534" y="298" fill="#8da2bc" font-size="7.5" text-anchor="middle" class="mono">REWORK / N₂</text>
                 </g>
 
                 <!-- DUAL FEED TRANSFER PUMPS PP-201 & PP-202 -->
@@ -421,15 +449,18 @@ export class FeedTrainPage {
                 <text x="674" y="259" fill="#8da2bc" font-size="8" class="mono">DT-232 Density</text>
                 <text id="ft-flt2-rho" x="798" y="274" fill="#10b981" font-size="11" font-weight="700" text-anchor="end" class="mono">1191 kg/m³</text>
 
-                <!-- SWAP HPP Interactive Faceplate -->
-                <rect x="656" y="308" width="160" height="70" rx="5" fill="#131f2e" stroke="#3b5a7a" stroke-width="1.4"/>
-                <text x="736" y="325" fill="#e6edf5" font-size="10" font-weight="700" text-anchor="middle">Swap HPP (Bumpless)</text>
-                <rect id="ft-swap-st-bg" x="666" y="336" width="68" height="28" rx="3" fill="rgba(16,185,129,0.15)" stroke="#10b981"/>
-                <text id="ft-swap-st-txt" x="700" y="354" fill="#10b981" font-size="9.5" font-weight="700" text-anchor="middle" class="mono">FREE</text>
+                <!-- SWAP HPP Interactive Faceplate + Batch Feed Tonnage -->
+                <rect x="656" y="302" width="160" height="84" rx="5" fill="#131f2e" stroke="#3b5a7a" stroke-width="1.4"/>
+                <text x="736" y="317" fill="#e6edf5" font-size="9.5" font-weight="700" text-anchor="middle">Swap HPP (Bumpless)</text>
+                <rect id="ft-swap-st-bg" x="666" y="324" width="68" height="24" rx="3" fill="rgba(16,185,129,0.15)" stroke="#10b981"/>
+                <text id="ft-swap-st-txt" x="700" y="340" fill="#10b981" font-size="9" font-weight="700" text-anchor="middle" class="mono">FREE</text>
                 <g class="svg-action-btn" id="ft-btn-swap-hpp" data-seq="SWAP_HPP">
-                  <rect class="btn-bg" x="742" y="336" width="64" height="28" rx="3" fill="#154360" stroke="#38bdf8" stroke-width="1.2"/>
-                  <text x="774" y="354" fill="#e0f4ff" font-size="10" font-weight="700" text-anchor="middle">Start</text>
+                  <rect class="btn-bg" x="742" y="324" width="64" height="24" rx="3" fill="#154360" stroke="#38bdf8" stroke-width="1.2"/>
+                  <text x="774" y="340" fill="#e0f4ff" font-size="9.5" font-weight="700" text-anchor="middle">Start</text>
                 </g>
+                <rect class="pid-tag-box" x="666" y="356" width="140" height="22"/>
+                <text x="672" y="370" fill="#8da2bc" font-size="8" class="mono">Batch Fed:</text>
+                <text id="ft-svg-batch-tons" x="800" y="370" fill="#38bdf8" font-size="9.5" font-weight="700" text-anchor="end" class="mono">0.000 T</text>
 
                 <!-- FLT-1 (Bottom, Line 1) -->
                 <rect id="ft-flt1-frame" x="656" y="394" width="160" height="210" rx="5" fill="#131f2e" stroke="#334a66" stroke-width="1.3"/>
@@ -479,13 +510,22 @@ export class FeedTrainPage {
             <div class="kpi-main"><span class="kpi-value mono" style="font-size:18px" id="ft-sum-hpp-bar">180.0 bar</span></div>
           </div>
           <div class="kpi-tile">
-            <div class="kpi-header"><span data-i18n="ft.feed_medium">${t('ft.feed_medium')}</span></div>
+            <div class="kpi-header"><span data-i18n="ft.feed_medium">${t('ft.feed_medium')}</span><span class="mono" style="color:var(--cyan)" id="ft-sum-batch">0.000 T</span></div>
             <div class="kpi-main"><span class="kpi-value mono" style="font-size:15px;color:var(--emerald)" id="ft-sum-medium">PRODUCT</span></div>
           </div>
           <div class="kpi-tile">
             <div class="kpi-header"><span data-i18n="ft.open_lances">${t('ft.open_lances')}</span><span class="mono" id="ft-sum-noz-cfg">6x_std</span></div>
             <div class="kpi-main"><span class="kpi-value mono" style="font-size:18px;color:var(--cyan)" id="ft-sum-lances">6 / 8</span></div>
           </div>
+        </div>
+
+        <!-- V0.3 CIP Programs Interlock Bar (6 CIP Stubs) -->
+        <div class="cip-interlock-bar">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:11.5px;font-weight:700;color:var(--text-secondary)" data-i18n="ft.cip_bar_title">${t('ft.cip_bar_title')}</span>
+            <span class="badge badge-training">CIP INTERLOCK · TRAINING ONLY</span>
+          </div>
+          <div class="cip-grid" id="ft-cip-grid"></div>
         </div>
       </div>
     `;
@@ -672,9 +712,10 @@ export class FeedTrainPage {
         shell.setAttribute('stroke', lvl <= 6 && isAct ? '#ef4444' : lvl <= 20 && isAct ? '#f59e0b' : isAct ? '#10b981' : '#446080');
       }
       const roleEl = this.container.querySelector(`#ft-tk${n}-role`);
+      const tkStatus = tk.status || (isAct ? 'IN_USE' : 'STANDBY');
       if (roleEl) {
-        roleEl.textContent = isAct ? t('common.active') : t('common.standby');
-        roleEl.setAttribute('fill', isAct ? '#10b981' : '#8da2bc');
+        roleEl.textContent = tkStatus;
+        roleEl.setAttribute('fill', tkStatus === 'IN_USE' ? '#10b981' : tkStatus === 'STANDBY' ? '#38bdf8' : '#8da2bc');
       }
       this._txt(`ft-tk${n}-lvl`, `${fmt(lvl, 1)} %`);
       this._txt(`ft-tk${n}-in`, `In: ${fmtInt(tk.inflow_kgh)} kg/h`);
@@ -857,9 +898,54 @@ export class FeedTrainPage {
       hppCard.classList.toggle('warning', !pv.hpp_tripped && ((pv.hpp_pressure_bar >= 220 && pv.hpp_pressure_bar < 240) || (lube > 1.5 && lube <= 2.2)));
     }
 
+    // Recovery / Rework Tank TK-203
+    const recTk = ft.recovery_tank || { tag: 'TK-203', level_pct: 8.5, n2_blanket: true, status: 'IDLE', agitator_running: false };
+    const rLvl = Math.max(0, Math.min(100, Number(recTk.level_pct ?? 8.5)));
+    const rFillH = Math.round((rLvl / 100) * 160);
+    const rFill = this.container.querySelector('#ft-tk203-fill');
+    if (rFill) {
+      rFill.setAttribute('y', String(346 - rFillH));
+      rFill.setAttribute('height', String(rFillH));
+    }
+    this._txt('ft-tk203-lvl', `${fmt(rLvl, 1)} %`);
+    const rStEl = this.container.querySelector('#ft-tk203-st');
+    if (rStEl) {
+      rStEl.textContent = recTk.status || 'IDLE';
+      rStEl.setAttribute('fill', recTk.status === 'COLLECTING' ? '#f59e0b' : '#8da2bc');
+    }
+    this.container.querySelector('#ft-tk203-ag')?.setAttribute('fill', recTk.agitator_running ? '#10b981' : '#475569');
+
+    // Batch Cumulative Feed Tonnage
+    const batchTons = Number(ft.batch_feed_tons ?? 0);
+    this._txt('ft-svg-batch-tons', `${fmt(batchTons, 3)} T`);
+    this._txt('ft-sum-batch', `${fmt(batchTons, 3)} T`);
+
     this._txt('ft-sum-medium', t(`ft.medium_${medium}`) || medium);
     const activeOpen = ft.nozzle_manifolds?.[String(activeLine)]?.open_count ?? pv.active_nozzles ?? 6;
     this._txt('ft-sum-noz-cfg', control.setpoints?.nozzle_config || '6x_std');
     this._txt('ft-sum-lances', `${activeOpen} / 8`);
+
+    // 6-Program CIP Interlock Bar
+    const cipGrid = this.container.querySelector('#ft-cip-grid');
+    if (cipGrid) {
+      const programs = Array.isArray(ft.cip_programs) && ft.cip_programs.length ? ft.cip_programs : DEFAULT_CIP_PROGRAMS;
+      const isCold = (state.plant_state?.phase || 'PRODUCTION') === 'COLD_STANDBY';
+      cipGrid.innerHTML = programs
+        .map((p) => {
+          const st = p.status || (isCold ? 'FREE' : 'INTLOCK');
+          const isFree = st === 'FREE';
+          return `
+            <div class="cip-chip">
+              <div class="cip-chip-name" title="${escapeHtml(pick(p, 'label'))}">${escapeHtml(pick(p, 'label'))}</div>
+              <div>
+                <span class="seq-pill ${isFree ? 'FREE' : 'INTLOCK'}">
+                  ${isFree ? t('ft.cip_cold_free') : t('ft.cip_interlock')}
+                </span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
   }
 }

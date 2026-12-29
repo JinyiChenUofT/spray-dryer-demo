@@ -13,6 +13,7 @@ import { TrendsPage } from './pages/trends.js';
 import { QualityPage } from './pages/quality.js';
 import { AlarmsPage } from './pages/alarms.js';
 import { TrainingPage } from './pages/training.js';
+import { InstructorConsole, PitchTour, ArchitectureModal } from './pages/pitch_tools.js';
 
 const EQUIPMENT_SPECS = {
   feed_system: {
@@ -177,6 +178,7 @@ class ScadaApp {
 
   async boot() {
     document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
+    this._initTheme();
     applyStaticI18n();
 
     // Instantiate all 7 SCADA page modules
@@ -210,12 +212,32 @@ class ScadaApp {
       }),
     };
 
+    // Instantiate V0.3 Pitch Edition overlays
+    this.instructorConsole = new InstructorConsole(
+      document.getElementById('instructor-drawer'),
+      document.getElementById('inst-backdrop'),
+      { client: this.client, showToast: (msg, type) => this.showToast(msg, type) }
+    );
+    this.pitchTour = new PitchTour(document.getElementById('pitch-tour-card'), {
+      client: this.client,
+      onNavigate: (p) => this.navigateTo(p),
+      showToast: (msg, type) => this.showToast(msg, type),
+    });
+    this.archModal = new ArchitectureModal(
+      document.getElementById('arch-modal-backdrop'),
+      document.getElementById('arch-modal')
+    );
+
     this._bindHeaderAndNav();
     this._bindDrawer();
 
     // Language listener
     onLangChange(() => {
+      this._updateThemeButtonLabel();
       Object.values(this.pages).forEach((p) => p.onLanguageChange?.());
+      this.instructorConsole?.onLanguageChange?.();
+      this.pitchTour?.onLanguageChange?.();
+      this.archModal?.onLanguageChange?.();
       if (this.state) this._updateHeader(this.state);
       if (this.drawerEqId) this._renderDrawerContent();
     });
@@ -245,6 +267,33 @@ class ScadaApp {
     }
   }
 
+  _initTheme() {
+    const saved = localStorage.getItem('scada_theme') || 'dark';
+    this._applyTheme(saved, false);
+  }
+
+  _applyTheme(theme, emitEvent = true) {
+    const isClassic = theme === 'classic';
+    if (isClassic) {
+      document.documentElement.setAttribute('data-theme', 'classic');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    localStorage.setItem('scada_theme', isClassic ? 'classic' : 'dark');
+    this._updateThemeButtonLabel();
+    if (emitEvent) {
+      window.dispatchEvent(new Event('themechange'));
+    }
+  }
+
+  _updateThemeButtonLabel() {
+    const isClassic = document.documentElement.getAttribute('data-theme') === 'classic';
+    const icon = document.getElementById('theme-toggle-icon');
+    const lbl = document.getElementById('theme-toggle-label');
+    if (icon) icon.textContent = isClassic ? '☾' : '☀';
+    if (lbl) lbl.textContent = isClassic ? t('hdr.theme_dark') : t('hdr.theme_classic');
+  }
+
   _bindHeaderAndNav() {
     document.querySelectorAll('.nav-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
@@ -257,8 +306,73 @@ class ScadaApp {
       this.navigateTo('alarms');
     });
 
+    document.getElementById('hdr-cost-pill')?.addEventListener('click', () => {
+      this.navigateTo('quality');
+    });
+
     document.getElementById('btn-lang-toggle')?.addEventListener('click', () => {
       toggleLang();
+    });
+
+    // V0.3 Theme Toggle
+    document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+      const isClassic = document.documentElement.getAttribute('data-theme') === 'classic';
+      this._applyTheme(isClassic ? 'dark' : 'classic', true);
+    });
+
+    // V0.3 Pitch Tour / Instructor / Architecture buttons
+    document.getElementById('btn-pitch-tour')?.addEventListener('click', () => {
+      this.pitchTour?.toggle();
+    });
+    document.getElementById('btn-instructor')?.addEventListener('click', () => {
+      this.instructorConsole?.toggle();
+    });
+    document.getElementById('btn-arch-modal')?.addEventListener('click', () => {
+      this.archModal?.open();
+    });
+
+    // V0.3 Recipe & Tower Capacity Selectors
+    document.getElementById('sel-recipe')?.addEventListener('change', async (e) => {
+      const recipeId = e.target.value;
+      try {
+        await this.client.setRecipe(recipeId);
+        this.showToast(t('util.recipe_changed', { name: t(`recipe.${recipeId}`) }), 'success');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('sel-tower')?.addEventListener('change', async (e) => {
+      const templateId = e.target.value;
+      try {
+        await this.client.setTowerTemplate(templateId);
+        this.showToast(t('util.tower_changed', { name: t(`tower.${templateId}`) }), 'success');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
+    // V0.3 Global Persistent Bottom Alarm Strip Actions
+    document.getElementById('btn-bar-ack')?.addEventListener('click', async () => {
+      try {
+        await this.client.ackAllAlarms();
+        this.showToast(t('alm.ack_all'), 'success');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-bar-test')?.addEventListener('click', async () => {
+      try {
+        await this.client.triggerAlarmTest();
+        this.showToast(t('bar.test_ok'), 'warning');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('btn-bar-goto-alarms')?.addEventListener('click', () => {
+      this.navigateTo('alarms');
     });
 
     document.getElementById('btn-play-pause')?.addEventListener('click', async () => {
@@ -355,7 +469,7 @@ class ScadaApp {
     }
     this._updateHeader(state);
 
-    // Update all 7 page views
+    // Update all 7 page views + Instructor Console
     this.pages.overview.update(state, this.config);
     this.pages.feed_train.update(state, this.config);
     this.pages.control.update(state);
@@ -363,6 +477,7 @@ class ScadaApp {
     this.pages.quality.update(state);
     this.pages.alarms.update(state);
     this.pages.training.update(state);
+    this.instructorConsole?.update(state);
 
     if (this.drawerEqId) {
       this._updateDrawerLiveValues();
@@ -412,12 +527,14 @@ class ScadaApp {
       modeEl.classList.toggle('auto', mode === 'AUTO');
     }
 
-    // Active Scenario Badge
+    // Active Scenario Badge (concise code in header; full title in tooltip)
     const scEl = document.getElementById('hdr-scenario-badge');
     const examDot = document.getElementById('nav-exam-dot');
     if (scEl && training) {
+      const code = training.scenario_code || 'FREE';
       const title = pick(training, 'scenario_title') || training.scenario_id;
-      scEl.textContent = `${training.scenario_code || 'FREE'} · ${title}`;
+      scEl.textContent = code;
+      scEl.setAttribute('title', `${code} · ${title}`);
       scEl.classList.toggle('exam-active', Boolean(training.is_exam_active));
     }
     if (examDot) examDot.classList.toggle('hidden', !training?.is_exam_active);
@@ -454,6 +571,62 @@ class ScadaApp {
       navBadge.classList.toggle('hidden', count === 0);
       navBadge.classList.toggle('warning', sevClass === 'warning');
     }
+
+    // V0.3 Utilities, Recipe, Tower Scale & Live Cost-of-Mistake Strip
+    const u = state.utilities || {};
+    const setTxt = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setTxt('u-soft', `${fmt(u.soft_water_bar ?? 3.9, 1)} bar`);
+    setTxt('u-ro', `${fmt(u.ro_water_bar ?? 4.0, 1)} bar`);
+    setTxt('u-hp-st', `${fmt(u.hp_steam_bar ?? 15.8, 1)} bar · ${fmtInt(u.hp_steam_flow_kgh ?? 2820)} kg/h`);
+    setTxt('u-lp-st', `${fmt(u.lp_steam_bar ?? 5.0, 1)} bar`);
+    setTxt('u-air', `${fmt(u.compressed_air_bar ?? 5.0, 1)} bar`);
+    setTxt('u-chw', `${fmt(u.chilled_water_temp_c ?? 7.5, 1)} °C`);
+
+    const selRec = document.getElementById('sel-recipe');
+    if (selRec && plant_state?.recipe_id && selRec.value !== plant_state.recipe_id) {
+      selRec.value = plant_state.recipe_id;
+    }
+    const selTow = document.getElementById('sel-tower');
+    if (selTow && plant_state?.tower_template_id && selTow.value !== plant_state.tower_template_id) {
+      selTow.value = plant_state.tower_template_id;
+    }
+
+    const ec = state.economics || {};
+    const mistakeCost = Number(ec.total_mistake_cost_cny || 0);
+    const curSym = ec.currency || '¥';
+    const costPill = document.getElementById('hdr-cost-pill');
+    const costVal = document.getElementById('hdr-cost-val');
+    if (costVal) costVal.textContent = `${curSym}${fmtInt(mistakeCost)}`;
+    if (costPill) {
+      costPill.className = `cost-pill ${mistakeCost >= 10000 ? 'critical' : mistakeCost > 0 ? 'warning' : 'ok'}`;
+    }
+
+    // V0.3 Global Persistent Bottom Live Alarm Strip
+    const bar = document.getElementById('bottom-alarm-strip');
+    const barSev = document.getElementById('bottom-alarm-sev');
+    const barMsg = document.getElementById('bottom-alarm-msg');
+    const barAck = document.getElementById('btn-bar-ack');
+    if (bar && barMsg && barSev) {
+      bar.className = `bottom-alarm-strip ${sevClass}`;
+      if (count === 0) {
+        barSev.classList.add('hidden');
+        barMsg.textContent = t('bar.normal');
+      } else {
+        const latest = activeList.find((a) => !a.acknowledged) || activeList[activeList.length - 1];
+        const lSev = String(latest.severity || '').toUpperCase();
+        const isCrit = ['HIHI', 'LOLO', 'TRIP', 'FAULT', 'CRITICAL'].includes(lSev);
+        barSev.textContent = lSev;
+        barSev.className = `status-pill ${isCrit ? 'critical' : 'warning'}`;
+        const label = pick(latest, 'label') || latest.tag;
+        barMsg.textContent = `[${latest.tag}] ${label}: ${fmt(latest.value, 2)} ${latest.unit || ''} (Lim ${fmt(latest.threshold, 2)}) · ${count > 1 ? `(+${count - 1})` : ''}`;
+      }
+    }
+    if (barAck) {
+      barAck.disabled = unack === 0;
+    }
   }
 
   // ---- Equipment Detail Slide-Over Drawer ----
@@ -471,7 +644,11 @@ class ScadaApp {
       this.navigateTo('feed_train');
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.drawerEqId) this.closeDrawer();
+      if (e.key === 'Escape') {
+        if (this.drawerEqId) this.closeDrawer();
+        if (this.instructorConsole?.isOpen) this.instructorConsole.close();
+        if (this.archModal?.isOpen) this.archModal.close();
+      }
     });
   }
 

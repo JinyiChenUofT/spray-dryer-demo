@@ -6,6 +6,8 @@
 
 import { t, pick, fmt, formatSimTime, escapeHtml } from '../i18n.js';
 
+const HISTORY_STORAGE_KEY = 'msd_exam_history_v03';
+
 export class TrainingPage {
   constructor(container, { client, showToast, onNavigate }) {
     this.container = container;
@@ -62,13 +64,105 @@ export class TrainingPage {
       this.reportList = listRes?.reports || [];
       if (latestRes && latestRes.report_id) {
         this.latestReport = latestRes;
+        this._recordExamHistory(latestRes);
       } else if (latestRes && latestRes.report && latestRes.report.report_id) {
         this.latestReport = latestRes.report;
+        this._recordExamHistory(latestRes.report);
       }
       this.renderReport(this.latestReport);
+      this.renderHistoryLedger();
     } catch (_) {
-      // ignore if no report yet
+      this.renderHistoryLedger();
     }
+  }
+
+  _loadExamHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  _recordExamHistory(report) {
+    if (!report || !report.report_id) return;
+    const hist = this._loadExamHistory();
+    if (hist.some((item) => item.report_id === report.report_id)) return;
+    hist.unshift({
+      report_id: report.report_id,
+      timestamp: report.generated_at || new Date().toLocaleString(),
+      operator_name: report.operator_name || 'Operator',
+      scenario_id: report.scenario_id || '',
+      scenario_title_en: report.scenario_title_en || report.scenario_title || report.scenario_id,
+      scenario_title_zh: report.scenario_title_zh || report.scenario_title || report.scenario_id,
+      total_score: Number(report.total_score || 0),
+      grade: report.grade || '—',
+    });
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(hist.slice(0, 30)));
+    } catch (_) { /* ignore quota errors */ }
+  }
+
+  _computeCertification(hist) {
+    const cases90 = new Set(hist.filter((h) => Number(h.total_score) >= 90).map((h) => h.scenario_id || h.report_id));
+    const cases80 = new Set(hist.filter((h) => Number(h.total_score) >= 80).map((h) => h.scenario_id || h.report_id));
+    if (cases90.size >= 3) return { level: 'l3', label: t('trn.cert_l3') };
+    if (cases80.size >= 2) return { level: 'l2', label: t('trn.cert_l2') };
+    return { level: 'l1', label: t('trn.cert_l1') };
+  }
+
+  _buildRadarSvg(dims) {
+    const cx = 115;
+    const cy = 104;
+    const maxR = 64;
+    const axisLabels = [
+      t('trn.radar_d1'),
+      t('trn.radar_d2'),
+      t('trn.radar_d3'),
+      t('trn.radar_d4'),
+      t('trn.radar_d5'),
+    ];
+    const ratios = [0, 1, 2, 3, 4].map((i) => {
+      const d = dims[i];
+      if (!d || !d.max) return 0;
+      return Math.max(0.04, Math.min(1, Number(d.score || 0) / Number(d.max)));
+    });
+    const pt = (i, r) => {
+      const angle = ((-90 + i * 72) * Math.PI) / 180;
+      return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+    };
+    const ringPoly = (frac) => [0, 1, 2, 3, 4].map((i) => pt(i, maxR * frac).map((v) => v.toFixed(1)).join(',')).join(' ');
+    const dataPts = ratios.map((r, i) => pt(i, maxR * r));
+    const dataPoly = dataPts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+
+    return `
+      <svg viewBox="0 0 230 205" width="225" height="200" aria-label="5-Axis Competency Radar">
+        ${[0.25, 0.5, 0.75, 1.0]
+          .map(
+            (f) => `<polygon points="${ringPoly(f)}" fill="none" stroke="var(--border-strong)" stroke-width="${f === 1 ? 1.2 : 0.7}" opacity="${f === 1 ? 0.9 : 0.55}"/>`
+          )
+          .join('')}
+        ${[0, 1, 2, 3, 4]
+          .map((i) => {
+            const [x2, y2] = pt(i, maxR);
+            const [lx, ly] = pt(i, maxR + 18);
+            const anchor = i === 0 ? 'middle' : i === 1 || i === 2 ? 'start' : 'end';
+            return `
+              <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="var(--border-strong)" stroke-width="0.8" opacity="0.65"/>
+              <text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="9.5" font-weight="600">${escapeHtml(axisLabels[i])}</text>
+            `;
+          })
+          .join('')}
+        <polygon points="${dataPoly}" fill="rgba(56,189,248,0.24)" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round"/>
+        ${dataPts
+          .map(
+            ([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="#10b981" stroke="#0c121a" stroke-width="1"/>`
+          )
+          .join('')}
+      </svg>
+    `;
   }
 
   renderShell() {
@@ -161,10 +255,10 @@ export class TrainingPage {
         </div>
       </div>
 
-      <!-- Scenario Selector Grid (All 9 V0.2 Scenarios) -->
+      <!-- Scenario Selector Grid (All 9 V0.2/V0.3 Scenarios) -->
       <div class="section-heading">
         <h3 data-i18n="trn.select_title">${t('trn.select_title')}</h3>
-        <span class="badge badge-training">100-PT RUBRIC · 9 SCENARIOS · V0.2</span>
+        <span class="badge badge-training">100-PT RUBRIC · 9 SCENARIOS · V0.3</span>
       </div>
 
       <div class="scenario-grid" id="trn-scenario-grid">
@@ -233,10 +327,23 @@ export class TrainingPage {
           <div class="empty-state" data-i18n="trn.no_report">${t('trn.no_report')}</div>
         </div>
       </div>
+
+      <!-- V0.3 Local Operator Competency & Certification History Ledger -->
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span data-i18n="trn.hist_title">${t('trn.hist_title')}</span>
+            <span id="trn-cert-badge" class="cert-badge l1">${t('trn.cert_l1')}</span>
+          </div>
+          <button id="btn-clear-history" class="btn btn-sm btn-ghost" data-i18n="trn.hist_clear">${t('trn.hist_clear')}</button>
+        </div>
+        <div class="table-scroll" id="trn-history-wrap"></div>
+      </div>
     `;
 
     this._bindEvents();
     this._updateStartButtonLabel();
+    this.renderHistoryLedger();
   }
 
   _bindEvents() {
@@ -308,7 +415,9 @@ export class TrainingPage {
         const report = await this.client.finishTraining();
         this.latestReport = report;
         this.lastReportIdSeen = report?.report_id || null;
+        this._recordExamHistory(report);
         this.renderReport(report);
+        this.renderHistoryLedger();
         this.showToast(`${t('trn.report_title')}: ${fmt(report.total_score, 1)} / 100 (${report.grade})`, 'success');
         this.container.querySelector('#trn-report-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (err) {
@@ -316,10 +425,61 @@ export class TrainingPage {
       }
     });
 
+    this.container.querySelector('#btn-clear-history')?.addEventListener('click', () => {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+      this.renderHistoryLedger();
+    });
+
     this.container.querySelector('#btn-jump-overview')?.addEventListener('click', () => this.onNavigate?.('overview'));
     this.container.querySelector('#btn-jump-feed')?.addEventListener('click', () => this.onNavigate?.('feed_train'));
     this.container.querySelector('#btn-jump-control')?.addEventListener('click', () => this.onNavigate?.('control'));
     this.container.querySelector('#btn-jump-trends')?.addEventListener('click', () => this.onNavigate?.('trends'));
+  }
+
+  renderHistoryLedger() {
+    const wrap = this.container.querySelector('#trn-history-wrap');
+    const badge = this.container.querySelector('#trn-cert-badge');
+    if (!wrap) return;
+    const hist = this._loadExamHistory();
+    const cert = this._computeCertification(hist);
+    if (badge) {
+      badge.textContent = cert.label;
+      badge.className = `cert-badge ${cert.level}`;
+    }
+    if (!hist.length) {
+      wrap.innerHTML = `<div class="empty-state">${t('trn.hist_empty')}</div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>${t('trn.hist_time')}</th>
+            <th>${t('trn.hist_op')}</th>
+            <th>${t('trn.hist_case')}</th>
+            <th>${t('trn.hist_score')}</th>
+            <th>${t('trn.hist_grade')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${hist
+            .map((h) => {
+              const sc = Number(h.total_score || 0);
+              const pillCls = sc >= 80 ? 'normal' : sc >= 60 ? 'warning' : 'critical';
+              return `
+                <tr>
+                  <td class="mono" style="color:var(--text-secondary)">${escapeHtml(h.timestamp)}</td>
+                  <td>${escapeHtml(h.operator_name)}</td>
+                  <td>${escapeHtml(pick(h, 'scenario_title') || h.scenario_id)}</td>
+                  <td class="mono" style="font-weight:700">${fmt(sc, 1)} / 100</td>
+                  <td><span class="status-pill ${pillCls}">${escapeHtml(h.grade)}</span></td>
+                </tr>
+              `;
+            })
+            .join('')}
+        </tbody>
+      </table>
+    `;
   }
 
   _updateStartButtonLabel() {
@@ -430,20 +590,25 @@ export class TrainingPage {
     const timeline = report.action_timeline || [];
 
     body.innerHTML = `
-      <div class="report-hero">
+      <div class="report-hero-v03">
         <div class="score-ring-wrap">
-          <svg viewBox="0 0 156 156" width="144" height="144">
-            <circle cx="78" cy="78" r="${r}" fill="none" stroke="#1a2636" stroke-width="10"/>
+          <svg viewBox="0 0 156 156" width="140" height="140">
+            <circle cx="78" cy="78" r="${r}" fill="none" stroke="var(--bg-elevated)" stroke-width="10"/>
             <circle cx="78" cy="78" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10"
                     stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}"
                     stroke-linecap="round" transform="rotate(-90 78 78)"/>
-            <text x="78" y="73" text-anchor="middle" fill="#e6edf5" font-size="25" font-weight="700" class="mono">${fmt(score, 1)}</text>
-            <text x="78" y="93" text-anchor="middle" fill="#8da2bc" font-size="10" class="mono">/ ${fmt(maxScore, 0)} · ${escapeHtml(report.grade)}</text>
+            <text x="78" y="73" text-anchor="middle" fill="var(--text-primary)" font-size="25" font-weight="700" class="mono">${fmt(score, 1)}</text>
+            <text x="78" y="93" text-anchor="middle" fill="var(--text-secondary)" font-size="10" class="mono">/ ${fmt(maxScore, 0)} · ${escapeHtml(report.grade)}</text>
           </svg>
           <div style="text-align:center">
             <div style="font-weight:700;color:${ringColor};font-size:13px">${escapeHtml(pick(report, 'grade_label'))}</div>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px">${escapeHtml(pick(report, 'scenario_title'))}</div>
           </div>
+        </div>
+
+        <div class="radar-wrap">
+          <div style="font-size:11px;font-weight:700;color:var(--text-secondary)">${t('trn.radar_title')}</div>
+          ${this._buildRadarSvg(dims)}
         </div>
 
         <div class="dim-list">

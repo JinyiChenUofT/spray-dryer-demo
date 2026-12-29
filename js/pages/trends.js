@@ -170,6 +170,10 @@ export class TrendsPage {
       this.tooltip.classList.add('hidden');
       this.draw();
     });
+
+    window.addEventListener('themechange', () => {
+      if (this.isActive) this.draw();
+    });
   }
 
   async onActivate() {
@@ -339,7 +343,17 @@ export class TrendsPage {
     const ctx = this.canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#0b1119';
+    const isClassic = document.documentElement.getAttribute('data-theme') === 'classic';
+    const penColor = (pen) => {
+      if (!isClassic) return pen.color;
+      if (pen.color === '#e2e8f0') return '#1e3a5f';
+      if (pen.color === '#facc15' || pen.color === '#fbbf24') return '#b45309';
+      if (pen.color === '#a3e635') return '#4d7c0f';
+      if (pen.color === '#38bdf8' || pen.color === '#22d3ee') return '#0369a1';
+      return pen.color;
+    };
+
+    ctx.fillStyle = isClassic ? '#ffffff' : '#0b1119';
     ctx.fillRect(0, 0, W, H);
 
     const padL = 56;
@@ -349,7 +363,7 @@ export class TrendsPage {
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    ctx.strokeStyle = '#1b2838';
+    ctx.strokeStyle = isClassic ? '#e2e8f0' : '#1b2838';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
       const y = padT + (plotH * i) / 4;
@@ -366,7 +380,7 @@ export class TrendsPage {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = '#27384d';
+    ctx.strokeStyle = isClassic ? '#b6c2cf' : '#27384d';
     ctx.strokeRect(padL, padT, plotW, plotH);
 
     const activePenList = PENS.filter((p) => this.activePens.has(p.key));
@@ -374,7 +388,7 @@ export class TrendsPage {
     ctx.font = '10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
     if (activePenList[0]) {
       const p0 = activePenList[0];
-      ctx.fillStyle = p0.color;
+      ctx.fillStyle = penColor(p0);
       ctx.textAlign = 'right';
       for (let i = 0; i <= 4; i++) {
         const val = p0.max - ((p0.max - p0.min) * i) / 4;
@@ -386,7 +400,7 @@ export class TrendsPage {
     }
     if (activePenList[1]) {
       const p1 = activePenList[1];
-      ctx.fillStyle = p1.color;
+      ctx.fillStyle = penColor(p1);
       ctx.textAlign = 'left';
       for (let i = 0; i <= 4; i++) {
         const val = p1.max - ((p1.max - p1.min) * i) / 4;
@@ -399,7 +413,7 @@ export class TrendsPage {
 
     const pts = this._getVisiblePoints();
     if (pts.length < 2) {
-      ctx.fillStyle = '#647b96';
+      ctx.fillStyle = isClassic ? '#475569' : '#647b96';
       ctx.font = '12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(t('tr.no_data'), padL + plotW / 2, padT + plotH / 2);
@@ -409,7 +423,7 @@ export class TrendsPage {
     const tMin = pts[0].sim_time_s;
     const tMax = Math.max(tMin + 1, pts[pts.length - 1].sim_time_s);
 
-    ctx.fillStyle = '#8da2bc';
+    ctx.fillStyle = isClassic ? '#334e68' : '#8da2bc';
     ctx.font = '10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
     ctx.textAlign = 'center';
     for (let i = 0; i <= 6; i++) {
@@ -424,8 +438,8 @@ export class TrendsPage {
     ctx.clip();
 
     activePenList.forEach((pen) => {
-      ctx.strokeStyle = pen.color;
-      ctx.lineWidth = 1.9;
+      ctx.strokeStyle = penColor(pen);
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       let started = false;
       for (let i = 0; i < pts.length; i++) {
@@ -447,7 +461,7 @@ export class TrendsPage {
     if (this.hoverIdx >= 0 && this.hoverIdx < pts.length) {
       const hp = pts[this.hoverIdx];
       const hx = padL + ((hp.sim_time_s - tMin) / (tMax - tMin)) * plotW;
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.strokeStyle = isClassic ? 'rgba(15, 23, 42, 0.35)' : 'rgba(226, 232, 240, 0.45)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -461,7 +475,7 @@ export class TrendsPage {
         if (Number.isNaN(val)) return;
         const norm = (val - pen.min) / (pen.max - pen.min);
         const hy = padT + plotH - Math.max(0, Math.min(1, norm)) * plotH;
-        ctx.fillStyle = pen.color;
+        ctx.fillStyle = penColor(pen);
         ctx.beginPath();
         ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
         ctx.fill();
