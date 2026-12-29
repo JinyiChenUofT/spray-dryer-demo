@@ -98,27 +98,27 @@ export class QualityPage {
           <div class="econ-grid">
             <div class="econ-card highlight-ok">
               <div class="econ-lbl" data-i18n="q.econ_onspec">${t('q.econ_onspec')}</div>
-              <div class="econ-val mono" style="color:var(--emerald)" id="ec-onspec-val">¥0</div>
+              <div class="econ-val mono" style="color:var(--emerald)" id="ec-onspec-val">CA$0</div>
               <div class="econ-sub mono" id="ec-onspec-kg">0.0 kg</div>
             </div>
             <div class="econ-card" id="ec-rework-card">
               <div class="econ-lbl" data-i18n="q.econ_rework">${t('q.econ_rework')}</div>
-              <div class="econ-val mono" id="ec-rework-loss">¥0</div>
+              <div class="econ-val mono" id="ec-rework-loss">CA$0</div>
               <div class="econ-sub mono" id="ec-rework-kg">0.0 kg</div>
             </div>
             <div class="econ-card">
               <div class="econ-lbl" data-i18n="q.econ_energy">${t('q.econ_energy')}</div>
-              <div class="econ-val mono" style="color:var(--cyan)" id="ec-energy">¥0</div>
+              <div class="econ-val mono" style="color:var(--cyan)" id="ec-energy">CA$0</div>
               <div class="econ-sub mono" id="ec-energy-sub">Steam + Elec</div>
             </div>
             <div class="econ-card" id="ec-pen-card">
               <div class="econ-lbl" data-i18n="q.econ_penalty">${t('q.econ_penalty')}</div>
-              <div class="econ-val mono" id="ec-penalty">¥0</div>
+              <div class="econ-val mono" id="ec-penalty">CA$0</div>
               <div class="econ-sub" id="ec-events">0 Trips · 0 Wet</div>
             </div>
             <div class="econ-card" id="ec-total-card">
               <div class="econ-lbl" data-i18n="q.econ_total_mistake">${t('q.econ_total_mistake')}</div>
-              <div class="econ-val mono" id="ec-total-mistake">¥0</div>
+              <div class="econ-val mono" id="ec-total-mistake">CA$0</div>
               <div class="econ-sub mono" id="ec-total-status">ON TARGET</div>
             </div>
           </div>
@@ -322,7 +322,7 @@ export class QualityPage {
 
     // V0.3 Production Economics & Cost of Mistake
     const ec = state.economics || {};
-    const cur = ec.currency || '¥';
+    const cur = ec.currency || 'CA$';
     const totalMistake = Number(ec.total_mistake_cost_cny || 0);
     const reworkLoss = Number(ec.rework_loss_cny || 0);
     const penCost = Number(ec.downtime_penalty_cny || 0);

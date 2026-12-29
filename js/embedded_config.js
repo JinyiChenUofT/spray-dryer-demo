@@ -562,7 +562,7 @@ export const EMBEDDED_CONFIG = {
           "moisture_min_pct": 2.2,
           "moisture_max_pct": 3.4,
           "max_outlet_temp_c": 38.0,
-          "powder_value_cny_per_kg": 48.0
+          "powder_value_cny_per_kg": 9.5
         },
         "whole_milk": {
           "label_en": "Generic Whole Milk Powder (50% TS)",
@@ -574,7 +574,7 @@ export const EMBEDDED_CONFIG = {
           "moisture_min_pct": 2.0,
           "moisture_max_pct": 3.2,
           "max_outlet_temp_c": 36.0,
-          "powder_value_cny_per_kg": 34.0
+          "powder_value_cny_per_kg": 6.8
         },
         "skim_milk": {
           "label_en": "Generic Skim Milk Powder (46% TS)",
@@ -586,7 +586,7 @@ export const EMBEDDED_CONFIG = {
           "moisture_min_pct": 2.5,
           "moisture_max_pct": 3.8,
           "max_outlet_temp_c": 40.0,
-          "powder_value_cny_per_kg": 28.0
+          "powder_value_cny_per_kg": 5.5
         }
       }
     },
@@ -616,13 +616,13 @@ export const EMBEDDED_CONFIG = {
     },
     "economics": {
       "training_only": true,
-      "currency_symbol": "¥",
+      "currency_symbol": "CA$",
       "rework_loss_fraction": 0.35,
-      "steam_cost_cny_per_ton": 260.0,
-      "electricity_cost_cny_per_kwh": 0.72,
+      "steam_cost_cny_per_ton": 55.0,
+      "electricity_cost_cny_per_kwh": 0.14,
       "base_fan_pump_kw": 185.0,
-      "unplanned_trip_washout_cny": 45000.0,
-      "wall_buildup_washout_cny": 35000.0
+      "unplanned_trip_washout_cny": 8500.0,
+      "wall_buildup_washout_cny": 6500.0
     },
     "recovery_tank": {
       "tag": "TK-203",

@@ -596,7 +596,7 @@ class ScadaApp {
 
     const ec = state.economics || {};
     const mistakeCost = Number(ec.total_mistake_cost_cny || 0);
-    const curSym = ec.currency || '¥';
+    const curSym = ec.currency || 'CA$';
     const costPill = document.getElementById('hdr-cost-pill');
     const costVal = document.getElementById('hdr-cost-val');
     if (costVal) costVal.textContent = `${curSym}${fmtInt(mistakeCost)}`;

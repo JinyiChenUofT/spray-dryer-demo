@@ -136,12 +136,12 @@ html, body {
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
+  gap: 3px;
+  padding: 1px 5px;
   border-radius: 3px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
@@ -155,7 +155,7 @@ html, body {
   background: var(--bg-elevated);
   color: var(--text-secondary);
   border: 1px solid var(--border);
-  max-width: 210px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -189,8 +189,8 @@ html, body {
 .clock-cluster {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 3px 7px;
   background: var(--bg-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -199,16 +199,16 @@ html, body {
 .clock-readout {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding-right: 10px;
+  gap: 6px;
+  padding-right: 7px;
   border-right: 1px solid var(--border);
 }
 
 .clock-time {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 650;
   color: var(--text-primary);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
 }
 
 .status-dot {
@@ -230,7 +230,12 @@ html, body {
 .clock-controls {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+}
+
+.clock-controls .btn-sm {
+  padding: 3px 6px;
+  font-size: 11px;
 }
 
 .speed-group {
@@ -247,9 +252,9 @@ html, body {
   border-right: 1px solid var(--border);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 4px 7px;
+  padding: 3px 5px;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
@@ -272,11 +277,12 @@ html, body {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 .header-right .btn-sm {
-  padding: 3px 8px;
+  padding: 3px 6px;
+  font-size: 11px;
 }
 
 .alarm-pill {

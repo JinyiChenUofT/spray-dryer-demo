@@ -337,7 +337,7 @@ function buildReportHtml(report) {
   const m = report.metrics || {};
   const ctx = report.plant_context || {};
   const econ = report.economics || {};
-  const cur = escapeHtmlStr(econ.currency || '¥');
+  const cur = escapeHtmlStr(econ.currency || 'CA$');
   const recipeLbl = ctx.recipe_label_en || ctx.recipe_id || 'Generic Infant Formula (48% TS)';
   const towerLbl = ctx.tower_label_en || ctx.tower_template_id || '1.5 t/h Mid-Scale MSD (Baseline)';
   const radarSvg = buildRadarSvg(report.dimensions || {});
@@ -2435,7 +2435,7 @@ class LocalSimulatorRuntime {
 
     this.economicsState = {
       training_only: true,
-      currency: String(eCfg.currency_symbol ?? '¥'),
+      currency: String(eCfg.currency_symbol ?? 'CA$'),
       on_spec_powder_kg: roundN(this.econOnSpecKg, 2),
       off_spec_rework_kg: roundN(this.econOffSpecKg, 2),
       on_spec_value_cny: roundN(this.econOnSpecCny, 2),
