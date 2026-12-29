@@ -1,0 +1,4012 @@
+/**
+ * Client-Side Full-Plant V0.2 Multi-Stage Spray Dryer Simulation Engine & Drop-In ScadaClient
+ *
+ * TRAINING ONLY — 100% browser-local deterministic simulation (zero backend/cloud required).
+ * Implements the exact ScadaClient API surface of frontend/js/api.js so all 7 SCADA pages
+ * run identically on GitHub Pages static hosting.
+ */
+
+import { EMBEDDED_CONFIG } from './embedded_config.js';
+
+const VERSION = '0.2.0-static';
+const VALID_SPEEDS = new Set([1, 2, 5, 10]);
+
+const ALL_SEQUENCES = [
+  'AIR_INTAKE_HEAT_ON',
+  'AIR_ON',
+  'HEAT_ON',
+  'TRANSPORT_ON',
+  'WATER_ON',
+  'PRODUCT_ON',
+  'FEED_SHIFT_INITIAL',
+  'FEED_SHIFT_ON',
+  'SWAP_HPP',
+  'PRODUCT_OFF',
+  'WATER_OFF',
+  'POWDER_EMPTYING',
+  'TRANSPORT_OFF',
+  'HEAT_OFF',
+  'AIR_OFF',
+  'AIR_INTAKE_HEAT_OFF',
+];
+
+const STARTUP_PHASE_RANK = {
+  COLD_STANDBY: 0,
+  AIR_INTAKE_HEATED: 1,
+  AIR_RUNNING: 2,
+  HEATED_READY: 3,
+  TRANSPORT_RUNNING: 4,
+  WATER_RUN: 5,
+  PRODUCTION: 6,
+  WATER_STOPPED: 4,
+  EMPTYING_DONE: 4,
+  TRANSPORT_STOPPED: 3,
+  HEAT_STOPPED: 2,
+};
+
+const SEVERITY_RANK = { NORMAL: 0, LO: 1, HI: 1, LOLO: 2, HIHI: 2, TRIP: 3 };
+
+const TAG_TO_SUBSYSTEM = {
+  exhaust_temp_c: 'main_chamber',
+  exhaust_rh_pct: 'main_chamber',
+  dewpoint_margin_c: 'main_chamber',
+  chamber_pressure_mbar: 'main_chamber',
+  powder_moisture_pct: 'powder_outlet',
+  powder_outlet_temp_c: 'powder_outlet',
+  hpp_pressure_bar: 'hpp',
+  hpp_lube_oil_pressure_bar: 'hpp',
+  main_air_temp_c: 'air_handling',
+  vfb_air_flow_total_kgh: 'vfb',
+  atomization_index: 'nozzle_bank',
+  sfb_temp_diff_c: 'sfb',
+  active_tank_level_pct: 'feed_system',
+  duplex_filter_dp_bar: 'feed_system',
+  bagfilter_dp_mbar: 'cyclone',
+  bagfilter_pulse_air_bar: 'cyclone',
+  bagfilter_bottom_temp_c: 'cyclone',
+  fines_line_a_pressure_mbar: 'fines_return',
+};
+
+const PARAM_LABELS = {
+  feed_flow_kgh: ['Feed Flow SP', '进料流量设定值', 'kg/h'],
+  feed_ts_pct: ['Feed TS% SP', '进料固含量设定值', '%'],
+  feed_temp_c: ['Feed Temp SP', '进料温度设定值', '°C'],
+  exhaust_temp_sp_c: ['Exhaust Temp SP', '排风温度设定值', '°C'],
+  chamber_pressure_sp_mbar: ['Chamber Vacuum SP', '主塔微负压设定值', 'mbar'],
+  bagfilter_pulse_air_sp_bar: ['Bag Filter Pulse Air SP', '布袋脉冲反吹气压设定值', 'bar'],
+  main_air_temp_c: ['Main Inlet Air Temp SP', '主进风温度设定值', '°C'],
+  main_air_flow_kgh: ['Main Inlet Air Flow SP', '主进风量设定值', 'kg/h'],
+  sfb_air_temp_c: ['SFB Air Temp SP', 'SFB进风温度设定值', '°C'],
+  sfb_air_flow_kgh: ['SFB Air Flow SP', 'SFB风量设定值', 'kg/h'],
+  vfb_air_flow_total_kgh: ['VFB Total Air Flow SP', 'VFB总风量设定值', 'kg/h'],
+  vfb_z1_temp_c: ['VFB Zone A+B Temp SP', 'VFB A+B段温度设定值', '°C'],
+  vfb_z2_temp_c: ['VFB Zone C Temp SP', 'VFB C段温度设定值', '°C'],
+  vfb_z3_temp_c: ['VFB Zone D Cooling Temp SP', 'VFB D段冷风温度设定值', '°C'],
+  nozzle_config: ['Nozzle Config', '喷嘴组配置', ''],
+  fines_return_mode: ['Fines Return Mode', '细粉回流模式', ''],
+  auto_nozzle_mode: ['Auto-Nozzle Mode', '自动喷枪模式', ''],
+  bagfilter_pulse_boost: ['Bag Filter Pulse Boost', '布袋脉冲强吹/备用气源', ''],
+};
+
+const NUMERIC_SETPOINT_KEYS = [
+  'feed_flow_kgh',
+  'feed_ts_pct',
+  'feed_temp_c',
+  'exhaust_temp_sp_c',
+  'chamber_pressure_sp_mbar',
+  'bagfilter_pulse_air_sp_bar',
+  'main_air_temp_c',
+  'main_air_flow_kgh',
+  'sfb_air_temp_c',
+  'sfb_air_flow_kgh',
+  'vfb_air_flow_total_kgh',
+  'vfb_z1_temp_c',
+  'vfb_z2_temp_c',
+  'vfb_z3_temp_c',
+];
+
+const SLEW_LIMITED_KEYS = [
+  'feed_flow_kgh',
+  'main_air_temp_c',
+  'main_air_flow_kgh',
+  'sfb_air_temp_c',
+  'sfb_air_flow_kgh',
+  'vfb_air_flow_total_kgh',
+  'vfb_z1_temp_c',
+  'vfb_z2_temp_c',
+  'vfb_z3_temp_c',
+  'chamber_pressure_sp_mbar',
+  'bagfilter_pulse_air_sp_bar',
+];
+
+// ---------------------------------------------------------------------------
+// Math, Psychrometrics & Utility Helpers
+// ---------------------------------------------------------------------------
+
+function clip(val, lo, hi) {
+  return Math.max(lo, Math.min(hi, val));
+}
+
+function roundN(val, digits = 2) {
+  const f = 10 ** digits;
+  return Math.round(Number(val) * f) / f;
+}
+
+function lerp(x, x0, x1, y0, y1) {
+  if (x1 <= x0) return y1;
+  const t = clip((x - x0) / (x1 - x0), 0, 1);
+  return y0 + t * (y1 - y0);
+}
+
+function utcNowIso() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function formatClock(simSec) {
+  const total = Math.max(0, Math.floor(simSec));
+  const h = String(Math.floor(total / 3600)).padStart(2, '0');
+  const m = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
+  const s = String(total % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+function applySlewLimit(current, target, rateLimitPerS, dtS) {
+  const maxDelta = Math.max(0, rateLimitPerS) * dtS;
+  const diff = target - current;
+  if (diff > maxDelta) return current + maxDelta;
+  if (diff < -maxDelta) return current - maxDelta;
+  return target;
+}
+
+function wetToDryBasis(moisturePct) {
+  const x = clip(Number(moisturePct), 0, 99.5) / 100;
+  return x / (1 - x);
+}
+
+function saturationVaporPressureKpa(tempC) {
+  return 0.61078 * Math.exp((17.27 * tempC) / (tempC + 237.3));
+}
+
+function humidityRatioFromTRh(tempC, rhPct, pAtm = 101.325) {
+  const pSat = saturationVaporPressureKpa(tempC);
+  const pV = clip((rhPct / 100) * pSat, 0, pAtm * 0.99);
+  return (0.62198 * pV) / (pAtm - pV);
+}
+
+function rhFromTY(tempC, yKgKg, pAtm = 101.325) {
+  const y = Math.max(0, yKgKg);
+  const pV = (y * pAtm) / (0.62198 + y);
+  const pSat = Math.max(1e-6, saturationVaporPressureKpa(tempC));
+  return clip((100 * pV) / pSat, 0, 100);
+}
+
+function dewpointCFromY(yKgKg, pAtm = 101.325) {
+  const y = Math.max(0, yKgKg);
+  const pV = (y * pAtm) / (0.62198 + y);
+  const lnRatio = Math.log(Math.max(pV, 1e-6) / 0.61078);
+  return (237.3 * lnRatio) / (17.27 - lnRatio);
+}
+
+function moistAirEnthalpy(tempC, yKgKg, consts) {
+  return consts.cp_dry_air_kj_kgk * tempC + yKgKg * (consts.h_fg0_kj_kg + consts.cp_water_vapor_kj_kgk * tempC);
+}
+
+function escapeHtmlStr(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic Delay + First-Order Lag Channel
+// ---------------------------------------------------------------------------
+
+class DelayLagChannel {
+  constructor(initialValue, tauS, delayS, dtS = 1.0) {
+    this.tauS = Math.max(dtS, Number(tauS));
+    this.delaySteps = Math.max(0, Math.round(delayS / dtS));
+    this.value = Number(initialValue);
+    this.buffer = [];
+    for (let i = 0; i < this.delaySteps; i++) this.buffer.push(this.value);
+  }
+
+  step(targetValue, dtS = 1.0) {
+    const target = Number(targetValue);
+    let delayed = target;
+    if (this.delaySteps > 0) {
+      delayed = this.buffer.shift();
+      this.buffer.push(target);
+    }
+    const alpha = Math.min(1.0, dtS / this.tauS);
+    this.value = this.value + alpha * (delayed - this.value);
+    return this.value;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Report Exporters (HTML / JSON / Markdown)
+// ---------------------------------------------------------------------------
+
+function buildReportMarkdown(report) {
+  const m = report.metrics || {};
+  const lines = [
+    `# Generic Spray Dryer Simulator — Competency Assessment Report`,
+    '',
+    '> **TRAINING ONLY** — Generated offline in browser for operator training.',
+    '',
+    `- **Report ID**: \`${report.report_id}\``,
+    `- **Generated**: ${report.generated_at}`,
+    `- **Operator**: ${report.operator_name}`,
+    `- **Scenario**: ${report.scenario_title_en} / ${report.scenario_title_zh}`,
+    `- **Total Score**: **${report.total_score} / ${report.max_score}** (Grade **${report.grade}** — ${report.grade_label_en})`,
+    '',
+    '## Score Breakdown',
+    '',
+    '| Dimension | Score | Max | Detail |',
+    '|---|---:|---:|---|',
+  ];
+  for (const d of Object.values(report.dimensions || {})) {
+    lines.push(`| ${d.label_en} (${d.label_zh}) | ${d.score} | ${d.max} | ${d.detail_en} |`);
+  }
+  lines.push(
+    '',
+    '## Key Metrics',
+    `- Exam Duration: ${m.exam_duration_s} s`,
+    `- Reaction Time: ${m.reaction_time_s ?? 'N/A'} s`,
+    `- Recovery Time: ${m.recovery_time_s ?? 'Unrecovered'} s`,
+    `- Recovered: ${m.recovered ? 'YES' : 'NO'}`,
+    `- Submitted Diagnosis: ${m.submitted_diagnosis || 'None'} (Correct: ${m.correct_root_cause || 'N/A'})`,
+    '',
+    '## Coaching Recommendations',
+    ''
+  );
+  for (const r of report.recommendations || []) {
+    lines.push(`- ${r.en} / ${r.zh}`);
+  }
+  lines.push('', '## Operator & Alarm Timeline', '', '| Sim Time (s) | Code | Description |', '|---:|---|---|');
+  for (const ev of (report.action_timeline || []).slice(-80)) {
+    lines.push(`| ${ev.sim_time_s} | ${ev.code} | ${ev.message_en} |`);
+  }
+  return lines.join('\n');
+}
+
+function buildReportHtml(report) {
+  const m = report.metrics || {};
+  const dimRows = Object.values(report.dimensions || {})
+    .map(
+      (d) =>
+        `<tr><td><strong>${escapeHtmlStr(d.label_en)}</strong><br><small>${escapeHtmlStr(d.label_zh)}</small></td>` +
+        `<td style="text-align:right;font-family:monospace"><strong>${d.score} / ${d.max}</strong></td>` +
+        `<td>${escapeHtmlStr(d.detail_en)}<br><small style="color:#64748b">${escapeHtmlStr(d.detail_zh)}</small></td></tr>`
+    )
+    .join('');
+  const recoItems = (report.recommendations || [])
+    .map((r) => `<li>${escapeHtmlStr(r.en)}<br><small style="color:#64748b">${escapeHtmlStr(r.zh)}</small></li>`)
+    .join('');
+  const evRows = (report.action_timeline || [])
+    .slice(-80)
+    .map(
+      (ev) =>
+        `<tr><td style="font-family:monospace">${ev.sim_time_s}s</td><td style="font-family:monospace">${escapeHtmlStr(ev.code)}</td><td>${escapeHtmlStr(ev.message_en)}</td></tr>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Assessment Report ${escapeHtmlStr(report.report_id)} — TRAINING ONLY</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; max-width: 920px; margin: 24px auto; padding: 0 20px; line-height: 1.5; }
+  .banner { background: #fef3c7; border: 1px solid #f59e0b; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 13px; margin-bottom: 18px; }
+  .hero { display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #f8fafc; padding: 18px 22px; border-radius: 8px; }
+  .score { font-size: 36px; font-weight: 800; color: #38bdf8; font-family: monospace; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px; }
+  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; }
+  h2 { margin-top: 24px; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="banner">TRAINING ONLY — Generic Full-Plant MSD Spray Dryer Operator Competency Report</div>
+  <div class="hero">
+    <div>
+      <div style="font-size:12px;color:#94a3b8">${escapeHtmlStr(report.report_id)} · ${escapeHtmlStr(report.generated_at)}</div>
+      <h1 style="margin:4px 0;font-size:20px">${escapeHtmlStr(report.scenario_title_en)}</h1>
+      <div style="font-size:13px;color:#cbd5e1">${escapeHtmlStr(report.scenario_title_zh)} · Operator: ${escapeHtmlStr(report.operator_name)}</div>
+    </div>
+    <div style="text-align:right">
+      <div class="score">${report.total_score} / ${report.max_score}</div>
+      <div style="font-size:14px;font-weight:700;color:#34d399">Grade ${escapeHtmlStr(report.grade)} · ${escapeHtmlStr(report.grade_label_en)}</div>
+    </div>
+  </div>
+
+  <h2>Competency Score Breakdown</h2>
+  <table><thead><tr><th>Dimension</th><th>Score</th><th>Assessment Detail</th></tr></thead><tbody>${dimRows}</tbody></table>
+
+  <h2>Key Metrics</h2>
+  <p>Duration: <strong>${m.exam_duration_s}s</strong> | Reaction: <strong>${m.reaction_time_s ?? 'N/A'}s</strong> | Recovery: <strong>${m.recovery_time_s ?? 'Unrecovered'}s</strong> | Recovered: <strong>${m.recovered ? 'YES' : 'NO'}</strong> | Diagnosis: <strong>${escapeHtmlStr(m.submitted_diagnosis || 'None')}</strong></p>
+
+  <h2>Coaching Recommendations</h2>
+  <ul>${recoItems}</ul>
+
+  <h2>Operator &amp; Alarm Timeline</h2>
+  <table><thead><tr><th>Time</th><th>Code</th><th>Event</th></tr></thead><tbody>${evRows}</tbody></table>
+</body>
+</html>`;
+}
+
+// ---------------------------------------------------------------------------
+// Complete Client-Side Simulator Runtime (V0.2 Full-Plant MSD)
+// ---------------------------------------------------------------------------
+
+class LocalSimulatorRuntime {
+  constructor(configBundle) {
+    this.configBundle = deepClone(configBundle);
+    this.profile = this.configBundle.factory_profile;
+    this.scenarios = this.configBundle.scenarios;
+    this.diagnosisCatalog = this.configBundle.diagnosis_catalog;
+    this.rules = this.configBundle.assessment_rules;
+    this.dtS = Number(this.profile.physical_constants?.base_dt_s ?? 1.0);
+    this.TANK_DRAIN_TRAINING_SCALE = 12.6;
+
+    // Clock
+    this.clock = {
+      sim_time_s: 0.0,
+      step_count: 0,
+      running: false,
+      speed: 1,
+      dt_s: this.dtS,
+      seed: 42,
+    };
+
+    // Reports & counters
+    this.reportCounter = 0;
+    this.reports = {};
+    this.reportOrder = [];
+    this.latestReportId = null;
+
+    // Initialize nominal steady state
+    this.initializeSession('steady_state', 'Operator', {}, false);
+  }
+
+  _clampSetpoint(param, val) {
+    const lim = this.profile.operating_limits?.[param];
+    if (lim) return clip(Number(val), Number(lim.min), Number(lim.max));
+    if (param === 'feed_ts_pct') return clip(Number(val), 25, 60);
+    if (param === 'feed_temp_c') return clip(Number(val), 30, 85);
+    if (param === 'chamber_pressure_sp_mbar') return clip(Number(val), -2.5, -0.5);
+    if (param === 'bagfilter_pulse_air_sp_bar') return clip(Number(val), 3.0, 6.5);
+    return Number(val);
+  }
+
+  _getNozzleSpec(configId) {
+    const spec = this.profile.nozzle_configs?.[configId];
+    if (!spec) throw new Error(`Unknown nozzle_config '${configId}'`);
+    return spec;
+  }
+
+  _dynParams(key, defTau = 15.0, defDelay = 3) {
+    const d = this.profile.dynamics?.[key];
+    return d ? [Number(d.tau_s), Number(d.delay_s)] : [defTau, defDelay];
+  }
+
+  initializeSession(scenarioId, operatorName = 'Operator', initialOverrides = {}, autoStart = null, presetOverride = null) {
+    const sc = this.scenarios[scenarioId];
+    if (!sc) throw new Error(`Unknown scenario_id '${scenarioId}'`);
+
+    this.currentScenarioId = scenarioId;
+    this.operatorName = (operatorName || 'Operator').trim() || 'Operator';
+    const isCase = Boolean(sc.is_training_case);
+    this.isExamActive = isCase;
+    this.examStatus = isCase ? 'RUNNING' : 'IDLE';
+    this.initialOverrides = deepClone(initialOverrides || {});
+
+    const startupPreset = presetOverride || sc.startup_preset || this.profile.nominal_setpoints.startup_preset || 'HOT_PRODUCTION';
+    this.initialPreset = startupPreset;
+    this.initialAmbientTempC = sc.initial_ambient_temp_c ?? null;
+    this.initialStandbyTankLevelPct = sc.initial_standby_tank_level_pct ?? null;
+
+    // Reset clock (keep speed)
+    this.clock.sim_time_s = 0.0;
+    this.clock.step_count = 0;
+    this.clock.running = false;
+
+    // Reset scenario recovery tracking
+    this.faultTriggered = false;
+    this.recoveryHoldProgressS = 0.0;
+    this.maxRecoveryHoldS = 0.0;
+    this.recovered = false;
+    this.recoveredAtSimTimeS = null;
+    this.excursionObserved = false;
+    const targetVars = sc.recovery_targets?.variables || {};
+    this.perVarHoldS = {};
+    this.perVarMaxHoldS = {};
+    for (const k of Object.keys(targetVars)) {
+      this.perVarHoldS[k] = 0.0;
+      this.perVarMaxHoldS[k] = 0.0;
+    }
+
+    // Reset alarms & events
+    this.alarmCounter = 0;
+    this.activeAlarmsByTag = {};
+    this.alarmHistory = [];
+    this.eventCounter = 0;
+    this.events = [];
+    this.trends = [];
+
+    // Reset physics engine
+    this._resetPhysics({
+      initialMode: sc.initial_control_mode || this.profile.nominal_setpoints.control_mode || 'MANUAL',
+      initialOverrides: this.initialOverrides,
+      startupPreset,
+      ambientTempC: this.initialAmbientTempC,
+      standbyTankLevelPct: this.initialStandbyTankLevelPct,
+    });
+
+    // Reset assessment session
+    this.baselineSetpoints = deepClone(this.setpoints);
+    this.baselineMode = this.controlMode;
+    this.diagnosisSubmitted = false;
+    this.diagnosisAttempts = 0;
+    this.diagnosisHistory = [];
+    this.lastDiagnosisId = null;
+    this.firstValidActionS = null;
+    this.totalControlChanges = 0;
+    this.fulfilledPrimaries = {};
+    this.fulfilledSecondaries = {};
+    this.triggeredWrongActions = {};
+    this.hihiLoloAfterGraceS = 0.0;
+    this.offSpecAfterFaultS = 0.0;
+    this.wallBuildupAfterGraceS = 0.0;
+    this.hppTripOccurred = false;
+    this.positiveChamberPressureS = 0.0;
+    this.tankRunDryOccurred = false;
+    this.hppLubeTripOccurred = false;
+
+    this._evaluateAlarms();
+    this._recordTrendPoint();
+    this._logEvent(
+      isCase ? 'SCENARIO' : 'SYSTEM',
+      'SESSION_START',
+      `Session initialized: ${sc.title_en} (Preset: ${startupPreset}, Mode: ${this.controlMode})`,
+      `会话已初始化：${sc.title_zh}（初始状态：${startupPreset}，控制模式：${this.controlMode}）`,
+      { scenario_id: scenarioId, operator_name: this.operatorName, preset: startupPreset }
+    );
+
+    const shouldRun = autoStart === null ? isCase : Boolean(autoStart);
+    if (shouldRun) this.clock.running = true;
+    return this.getStateSnapshot();
+  }
+
+  _resetPhysics({ initialMode, initialOverrides, startupPreset, ambientTempC, standbyTankLevelPct }) {
+    const nom = this.profile.nominal_setpoints;
+    const ft = this.profile.feed_train;
+    const rec = this.profile.recovery_train;
+    const hm = this.profile.hammers;
+
+    this.preset = startupPreset;
+    this.outsideTempC = ambientTempC != null ? Number(ambientTempC) : Number(this.profile.ambient.temp_c);
+    this.intakeTempC = this.outsideTempC;
+
+    // Control setpoints
+    this.controlMode = initialMode || nom.control_mode || 'MANUAL';
+    this.setpoints = {
+      feed_flow_kgh: Number(nom.feed_flow_kgh),
+      feed_ts_pct: Number(nom.feed_ts_pct),
+      feed_temp_c: Number(nom.feed_temp_c),
+      exhaust_temp_sp_c: Number(nom.exhaust_temp_sp_c),
+      chamber_pressure_sp_mbar: Number(nom.chamber_pressure_sp_mbar ?? -1.2),
+      bagfilter_pulse_air_sp_bar: Number(nom.bagfilter_pulse_air_sp_bar ?? 5.0),
+      main_air_temp_c: Number(nom.main_air_temp_c),
+      main_air_flow_kgh: Number(nom.main_air_flow_kgh),
+      sfb_air_temp_c: Number(nom.sfb_air_temp_c),
+      sfb_air_flow_kgh: Number(nom.sfb_air_flow_kgh),
+      vfb_air_flow_total_kgh: Number(nom.vfb_air_flow_total_kgh),
+      vfb_z1_temp_c: Number(nom.vfb_z1_temp_c),
+      vfb_z2_temp_c: Number(nom.vfb_z2_temp_c),
+      vfb_z3_temp_c: Number(nom.vfb_z3_temp_c),
+      nozzle_config: String(nom.nozzle_config),
+      fines_return_mode: String(nom.fines_return_mode || 'CHAMBER_TOP'),
+      auto_nozzle_mode: false,
+      bagfilter_pulse_boost: false,
+    };
+
+    if (initialOverrides) {
+      for (const [k, v] of Object.entries(initialOverrides)) {
+        if (v === undefined || v === null || v === '') continue;
+        if (k === 'control_mode' && (v === 'MANUAL' || v === 'AUTO')) {
+          this.controlMode = v;
+        } else if (k === 'nozzle_config') {
+          this._getNozzleSpec(String(v));
+          this.setpoints.nozzle_config = String(v);
+        } else if (k === 'fines_return_mode') {
+          this.setpoints.fines_return_mode = String(v);
+        } else if (k === 'auto_nozzle_mode' || k === 'bagfilter_pulse_boost') {
+          this.setpoints[k] = Boolean(v);
+        } else if (NUMERIC_SETPOINT_KEYS.includes(k)) {
+          this.setpoints[k] = this._clampSetpoint(k, Number(v));
+        }
+      }
+    }
+
+    this.actuatorCmds = {};
+    for (const k of SLEW_LIMITED_KEYS) this.actuatorCmds[k] = Number(this.setpoints[k]);
+
+    // PI controllers
+    this.pi = {
+      qBias: Number(this.setpoints.feed_flow_kgh),
+      integral: 0.0,
+      lastError: 0.0,
+      lastOutput: Number(this.setpoints.feed_flow_kgh),
+    };
+    this.vacPi = {
+      vfdBias: Number(rec.exhaust_stack.nominal_vfd_pct),
+      integral: 0.0,
+      lastError: 0.0,
+      lastOutput: Number(rec.exhaust_stack.nominal_vfd_pct),
+    };
+
+    // Equipment unit status map (exact 10 core keys)
+    this.equipmentUnits = {
+      feed_system: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      hpp: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      nozzle_bank: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      main_chamber: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      sfb: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      vfb: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      cyclone: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      fines_return: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      air_handling: { status: 'RUNNING', alarm_level: 'NORMAL' },
+      powder_outlet: { status: 'RUNNING', alarm_level: 'NORMAL' },
+    };
+
+    // Reset safety & totals
+    this.hppTripped = false;
+    this.hppHighPressureTimerS = 0.0;
+    this.safetyInterlockWarn = false;
+    this.hppTrippedMap = { 1: false, 2: false };
+    this.hppLubeTripped = false;
+    this.tankRunDryTriggered = false;
+    this.wallBuildupRisk = false;
+    this.cumulativePowderKg = 0.0;
+    this.cumulativeWaterEvapKg = 0.0;
+    this.bagfilterFoulingCleanedMbar = 0.0;
+    this.bagfilterHammerOffFoulingMbar = 0.0;
+    this.activeFaults = this._emptyFaults();
+
+    // Sequence state
+    this.seqActive = null;
+    this.seqElapsedS = 0.0;
+    this.seqDurationS = 0.0;
+    this.seqProgressPct = 0.0;
+    this.seqStepEn = '';
+    this.seqStepZh = '';
+    this.feedShiftReady = false;
+    this.completedSequences = new Set(
+      startupPreset === 'HOT_PRODUCTION'
+        ? ['AIR_INTAKE_HEAT_ON', 'AIR_ON', 'HEAT_ON', 'TRANSPORT_ON', 'WATER_ON', 'PRODUCT_ON']
+        : []
+    );
+
+    // Nozzle manifolds & hammers & fines divert
+    this.openingSeq = [...(ft.nozzle_manifolds.opening_sequence || [1, 5, 3, 7, 2, 6, 4, 8])];
+    this.closingSeq = [...(ft.nozzle_manifolds.closing_sequence || [8, 4, 6, 2, 7, 3, 5, 1])];
+    this.lances = { 1: Array(8).fill(false), 2: Array(8).fill(false) };
+    this.autoNozzleHighPTimerS = 0.0;
+
+    this.finesDivert = {
+      line_a: rec.fines_transport_lines.line_a.default_divert || 'CHAMBER_TOP',
+      line_b: rec.fines_transport_lines.line_b.default_divert || 'CHAMBER_TOP',
+      line_c: rec.fines_transport_lines.line_c.default_divert || 'CHAMBER_TOP',
+    };
+
+    this.hammers = {
+      chamber_cones: { tag: hm.chamber_cones.tag, count: hm.chamber_cones.count, enabled: true, interval_s: hm.chamber_cones.pulse_interval_s, pulsing: false },
+      cyclones: { tag: hm.cyclones.tag, count: hm.cyclones.count, enabled: true, interval_s: hm.cyclones.pulse_interval_s, pulsing: false },
+      bag_filter: { tag: hm.bag_filter.tag, count: hm.bag_filter.count, enabled: true, interval_s: hm.bag_filter.pulse_interval_s, pulsing: false },
+    };
+
+    this.hppRunHours = {
+      1: Number(ft.hpp_pumps.hpp_1.initial_run_hours),
+      2: Number(ft.hpp_pumps.hpp_2.initial_run_hours),
+    };
+
+    if (startupPreset === 'COLD_STANDBY') {
+      this._initColdStandby(standbyTankLevelPct);
+    } else {
+      this._initHotProduction(standbyTankLevelPct);
+    }
+  }
+
+  _setSymmetricalLances(activeLine, count) {
+    const n = clip(Math.floor(count), 0, 8);
+    const arr = Array(8).fill(false);
+    for (let i = 0; i < n; i++) arr[this.openingSeq[i] - 1] = true;
+    this.lances[1] = activeLine === 1 ? arr : Array(8).fill(false);
+    this.lances[2] = activeLine === 2 ? arr : Array(8).fill(false);
+  }
+
+  _totalOpenLances() {
+    return this.lances[1].filter(Boolean).length + this.lances[2].filter(Boolean).length;
+  }
+
+  _initHotProduction(standbyTankLevelPct) {
+    const ft = this.profile.feed_train;
+    const sp = this.setpoints;
+    this.phase = 'PRODUCTION';
+    this.activeTank = Number(ft.default_active_tank ?? 2);
+    this.activeLine = Number(ft.default_active_line ?? 2);
+    this.activeHpp = Number(ft.default_active_hpp ?? 2);
+    this.activeEva = 1;
+    this.selected = { use_tank: this.activeTank, use_eva: 1, use_line: this.activeLine, use_hpp: this.activeHpp };
+    this.feedMedium = 'PRODUCT';
+    this.waterSupplyValveOpen = false;
+    this.cipActive = false;
+
+    this.intakeDamperOpen = true;
+    this.preheaterRunning = this.outsideTempC < this.profile.air_train.intake_preheater.interlock_outside_temp_c;
+    if (this.preheaterRunning) {
+      this.intakeTempC = Math.max(this.outsideTempC, this.profile.air_train.intake_preheater.target_intake_temp_c);
+      this.preheaterValvePct = 55.0;
+    } else {
+      this.intakeTempC = this.outsideTempC;
+      this.preheaterValvePct = 0.0;
+    }
+
+    this.fanRoomFanRunning = true;
+    this.mainIntakeFanRunning = true;
+    this.heatRecoveryPumpRunning = true;
+    this.mainSteamIsoOpen = true;
+    this.nozzleProtectFanRunning = true;
+    this.sfbFanRunning = true;
+    this.vfbFansRunning = true;
+    this.vfbHeatEnabled = true;
+    this.exhaustFanRunning = true;
+    this.stackDampersOpen = true;
+    this.transportRunning = true;
+    this.bfBottomHeaterRunning = true;
+    this.bfBottomFanRunning = true;
+    this.bfBottomTempC = Number(this.profile.recovery_train.bag_filter.nominal_bottom_temp_c);
+    this.inspectionLampOn = true;
+    this.lecithinEnabled = Boolean(this.profile.vfb_zones.lecithin.default_enabled);
+    this.sifter1Running = true;
+    this.sifter2Running = false;
+    this.exhaustFanVfdPct = Number(this.profile.recovery_train.exhaust_stack.nominal_vfd_pct);
+
+    const tk1Lvl = standbyTankLevelPct != null ? Number(standbyTankLevelPct) : Number(ft.balance_tanks.tank_1.hot_standby_level_pct);
+    const tk2Lvl = Number(this.profile.nominal_setpoints.balance_tank_level_pct);
+    this.tankLevels = { 1: tk1Lvl, 2: tk2Lvl };
+    this.tankAgitators = { 1: true, 2: true };
+    this.tankInflowsKgh = {
+      1: this.activeTank === 1 ? sp.feed_flow_kgh : 0.0,
+      2: this.activeTank === 2 ? sp.feed_flow_kgh : 0.0,
+    };
+
+    this.transferPumpRunning = { 1: this.activeLine === 1, 2: this.activeLine === 2 };
+    this.transferPumpBar = { 1: this.activeLine === 1 ? 4.2 : 0.0, 2: this.activeLine === 2 ? 4.2 : 0.0 };
+    this.hpexRunning = { 1: this.activeLine === 1, 2: this.activeLine === 2 };
+    this.hpexTempC = { 1: this.activeLine === 1 ? sp.feed_temp_c : this.outsideTempC, 2: this.activeLine === 2 ? sp.feed_temp_c : this.outsideTempC };
+    this.hppRunning = { 1: this.activeHpp === 1, 2: this.activeHpp === 2 };
+    this.hppLubeRunning = { 1: this.activeHpp === 1, 2: this.activeHpp === 2 };
+    this.hppCoolRunning = { 1: this.activeHpp === 1, 2: this.activeHpp === 2 };
+    this.hppLubeBar = { 1: this.activeHpp === 1 ? 3.5 : 0.0, 2: this.activeHpp === 2 ? 3.5 : 0.0 };
+
+    const spec = this._getNozzleSpec(sp.nozzle_config);
+    this._setSymmetricalLances(this.activeLine, spec.active_nozzles);
+
+    const eq = this._solveEquilibrium({
+      feedFlow: sp.feed_flow_kgh,
+      feedTs: sp.feed_ts_pct,
+      feedTemp: sp.feed_temp_c,
+      nozzleConfig: sp.nozzle_config,
+      clogSeverity: 0.0,
+      mainAirTemp: sp.main_air_temp_c,
+      mainAirFlow: sp.main_air_flow_kgh,
+      sfbAirTemp: sp.sfb_air_temp_c,
+      sfbAirFlow: sp.sfb_air_flow_kgh,
+      vfbFlow: sp.vfb_air_flow_total_kgh,
+      vfbZ1Temp: sp.vfb_z1_temp_c,
+      vfbZ2Temp: sp.vfb_z2_temp_c,
+      vfbZ3Temp: sp.vfb_z3_temp_c,
+      activeNozzlesOverride: this._totalOpenLances(),
+    });
+
+    const bfDpInit = this._computeBagfilterDp(
+      sp.main_air_flow_kgh + sp.sfb_air_flow_kgh + sp.vfb_air_flow_total_kgh,
+      sp.bagfilter_pulse_air_sp_bar,
+      0.0,
+      true
+    );
+    const chPInit = this._computeChamberVacuumMbar(
+      sp.main_air_flow_kgh + sp.sfb_air_flow_kgh,
+      bfDpInit,
+      this.exhaustFanVfdPct,
+      true
+    );
+
+    this._initChannels({
+      feed_flow_kgh: sp.feed_flow_kgh,
+      hpp_pressure_bar: eq.hpp_pressure_bar,
+      main_air_temp_c: sp.main_air_temp_c,
+      main_air_flow_kgh: sp.main_air_flow_kgh,
+      sfb_air_temp_c: sp.sfb_air_temp_c,
+      sfb_air_flow_kgh: sp.sfb_air_flow_kgh,
+      vfb_air_flow_total_kgh: sp.vfb_air_flow_total_kgh,
+      vfb_z1_temp_c: sp.vfb_z1_temp_c,
+      vfb_z2_temp_c: sp.vfb_z2_temp_c,
+      vfb_z3_temp_c: sp.vfb_z3_temp_c,
+      exhaust_temp_c: eq.exhaust_temp_c,
+      exhaust_rh_pct: eq.exhaust_rh_pct,
+      chamber_pressure_mbar: chPInit,
+      bagfilter_dp_mbar: bfDpInit,
+      bagfilter_pulse_air_bar: sp.bagfilter_pulse_air_sp_bar,
+      chamber_exit_moisture_pct: eq.chamber_exit_moisture_pct,
+      sfb_exit_moisture_pct: eq.sfb_exit_moisture_pct,
+      vfb_z1_moisture_pct: eq.vfb_z1_moisture_pct,
+      vfb_z2_moisture_pct: eq.vfb_z2_moisture_pct,
+      powder_moisture_pct: eq.powder_moisture_pct,
+      powder_outlet_temp_c: eq.powder_outlet_temp_c,
+    });
+
+    const vfdNom = clip((100 * sp.feed_flow_kgh) / 4200, 0, 100);
+    this.hppVfdPct = { 1: this.activeHpp === 1 ? vfdNom : 0, 2: this.activeHpp === 2 ? vfdNom : 0 };
+    this.hppDischargeBar = { 1: this.activeHpp === 1 ? eq.hpp_pressure_bar : 0, 2: this.activeHpp === 2 ? eq.hpp_pressure_bar : 0 };
+
+    if (this.controlMode === 'AUTO') {
+      const err = eq.exhaust_temp_c - sp.exhaust_temp_sp_c;
+      const kp = this.profile.controllers.exhaust_temp_to_feed_flow.kp_kgh_per_c;
+      this.pi.qBias = sp.feed_flow_kgh - kp * err;
+      this.pi.integral = 0;
+      this.pi.lastError = err;
+      this.pi.lastOutput = sp.feed_flow_kgh;
+    }
+
+    this._publishState(sp.feed_ts_pct, sp.feed_temp_c, sp.nozzle_config, 0.0, eq, false);
+  }
+
+  _initColdStandby(standbyTankLevelPct) {
+    this.phase = 'COLD_STANDBY';
+    this.activeTank = 1;
+    this.activeLine = 1;
+    this.activeHpp = 1;
+    this.activeEva = 1;
+    this.selected = { use_tank: 1, use_eva: 1, use_line: 1, use_hpp: 1 };
+    this.feedMedium = 'NONE';
+    this.waterSupplyValveOpen = false;
+    this.cipActive = false;
+
+    this.intakeDamperOpen = false;
+    this.preheaterRunning = false;
+    this.preheaterValvePct = 0.0;
+    this.fanRoomFanRunning = false;
+    this.mainIntakeFanRunning = false;
+    this.heatRecoveryPumpRunning = false;
+    this.mainSteamIsoOpen = false;
+    this.nozzleProtectFanRunning = false;
+    this.sfbFanRunning = false;
+    this.vfbFansRunning = false;
+    this.vfbHeatEnabled = false;
+    this.exhaustFanRunning = false;
+    this.stackDampersOpen = false;
+    this.transportRunning = false;
+    this.bfBottomHeaterRunning = false;
+    this.bfBottomFanRunning = false;
+    this.bfBottomTempC = this.outsideTempC;
+    this.inspectionLampOn = true;
+    this.lecithinEnabled = Boolean(this.profile.vfb_zones.lecithin.default_enabled);
+    this.sifter1Running = false;
+    this.sifter2Running = false;
+    this.exhaustFanVfdPct = 0.0;
+
+    for (const h of Object.values(this.hammers)) {
+      h.enabled = false;
+      h.pulsing = false;
+    }
+    const lvl = standbyTankLevelPct != null ? Number(standbyTankLevelPct) : 65.0;
+    this.tankLevels = { 1: lvl, 2: lvl };
+    this.tankAgitators = { 1: false, 2: false };
+    this.tankInflowsKgh = { 1: 0, 2: 0 };
+    this.transferPumpRunning = { 1: false, 2: false };
+    this.transferPumpBar = { 1: 0, 2: 0 };
+    this.hpexRunning = { 1: false, 2: false };
+    this.hpexTempC = { 1: this.outsideTempC, 2: this.outsideTempC };
+    this.hppRunning = { 1: false, 2: false };
+    this.hppLubeRunning = { 1: false, 2: false };
+    this.hppCoolRunning = { 1: false, 2: false };
+    this.hppLubeBar = { 1: 0, 2: 0 };
+    this.hppVfdPct = { 1: 0, 2: 0 };
+    this.hppDischargeBar = { 1: 0, 2: 0 };
+    this.lances = { 1: Array(8).fill(false), 2: Array(8).fill(false) };
+
+    for (const u of Object.values(this.equipmentUnits)) {
+      u.status = 'IDLE';
+      u.alarm_level = 'NORMAL';
+    }
+
+    const tAmb = this.outsideTempC;
+    const rhAmb = Number(this.profile.ambient.rh_pct);
+    const yAmb = humidityRatioFromTRh(tAmb, rhAmb, this.profile.physical_constants.p_atm_kpa);
+
+    this._initChannels({
+      feed_flow_kgh: 0,
+      hpp_pressure_bar: 0,
+      main_air_temp_c: tAmb,
+      main_air_flow_kgh: 0,
+      sfb_air_temp_c: tAmb,
+      sfb_air_flow_kgh: 0,
+      vfb_air_flow_total_kgh: 0,
+      vfb_z1_temp_c: tAmb,
+      vfb_z2_temp_c: tAmb,
+      vfb_z3_temp_c: tAmb,
+      exhaust_temp_c: tAmb,
+      exhaust_rh_pct: rhAmb,
+      chamber_pressure_mbar: 0,
+      bagfilter_dp_mbar: 0,
+      bagfilter_pulse_air_bar: this.setpoints.bagfilter_pulse_air_sp_bar,
+      chamber_exit_moisture_pct: 0,
+      sfb_exit_moisture_pct: 0,
+      vfb_z1_moisture_pct: 0,
+      vfb_z2_moisture_pct: 0,
+      powder_moisture_pct: 0,
+      powder_outlet_temp_c: tAmb,
+    });
+    this.actuatorCmds.feed_flow_kgh = 0;
+
+    const eqCold = {
+      y_amb: yAmb,
+      hpp_pressure_bar: 0,
+      active_nozzles: 0,
+      effective_cd: 1,
+      droplet_smd_um: 65,
+      atomization_index: 0,
+      exhaust_temp_c: tAmb,
+      exhaust_rh_pct: rhAmb,
+      y_exh: yAmb,
+      chamber_exit_moisture_pct: 0,
+      sfb_exit_moisture_pct: 0,
+      sfb_bed_temp_c: tAmb,
+      sfb_dp_pa: 0,
+      vfb_z1_flow_kgh: 0,
+      vfb_z2_flow_kgh: 0,
+      vfb_z3_flow_kgh: 0,
+      vfb_z1_moisture_pct: 0,
+      vfb_z2_moisture_pct: 0,
+      powder_moisture_pct: 0,
+      powder_outlet_temp_c: tAmb,
+      q_loss_kw: 0,
+    };
+    this._publishState(this.setpoints.feed_ts_pct, tAmb, this.setpoints.nozzle_config, 0, eqCold, false);
+  }
+
+  _initChannels(values) {
+    this.channels = {};
+    for (const [k, v] of Object.entries(values)) {
+      let tau;
+      let delay;
+      if (k === 'vfb_z1_moisture_pct') [tau, delay] = [32.0, 15];
+      else if (k === 'vfb_z2_moisture_pct') [tau, delay] = [34.0, 18];
+      else [tau, delay] = this._dynParams(k);
+      this.channels[k] = new DelayLagChannel(v, tau, delay, this.dtS);
+    }
+  }
+
+  _emptyFaults() {
+    return {
+      feed_ts_offset: 0,
+      feed_flow_bias: 0,
+      main_air_temp_offset: 0,
+      vfb_air_flow_offset: 0,
+      vfb_flow_factor: 1,
+      clog_severity: 0,
+      bagfilter_pulse_air_offset: 0,
+      bagfilter_fouling_mbar: 0,
+      tank_1_inflow_cut: 0,
+      tank_2_inflow_cut: 0,
+      hpp_1_lube_oil_offset: 0,
+      hpp_2_lube_oil_offset: 0,
+      duplex_filter_fouling_bar: 0,
+      fines_block_a_mbar: 0,
+      fines_block_b_mbar: 0,
+      fines_block_c_mbar: 0,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Physics Helper Equations
+  // -------------------------------------------------------------------------
+
+  _computeFeedDensity(tsPct, tempC, isWater = false) {
+    const df = this.profile.feed_train.duplex_strainers.density_formula;
+    const ts = isWater ? 0 : tsPct;
+    return df.rho_water_20c_kg_m3 + df.ts_coeff * ts + df.temp_coeff * (tempC - df.temp_ref_c);
+  }
+
+  _computeDuplexDp(feedFlow, tsPct, foulingBar) {
+    if (feedFlow <= 1e-3) return 0;
+    const cfg = this.profile.empirical_model.hpp_atomization;
+    const fVisc = Math.max(0.5, 1 + cfg.viscosity_ts_slope * (tsPct - cfg.ts_ref_pct));
+    const nomDp = this.profile.feed_train.duplex_strainers.nominal_clean_dp_bar;
+    return nomDp * (feedFlow / 3000) ** 1.6 * fVisc + Math.max(0, foulingBar);
+  }
+
+  _computeBagfilterDp(mAirBf, pulseBar, foulingMbar, fansRunning) {
+    if (!fansRunning || mAirBf <= 10) return 0;
+    const bf = this.profile.recovery_train.bag_filter;
+    const cleanDp = bf.nominal_clean_dp_mbar * (Math.max(0, mAirBf) / bf.nominal_air_flow_kgh) ** bf.dp_flow_exp;
+    const penalty = bf.pulse_air_penalty_mbar_per_bar * Math.max(0, bf.pulse_air_penalty_threshold_bar - pulseBar);
+    return Math.max(0, cleanDp + Math.max(0, foulingMbar) + penalty);
+  }
+
+  _computeChamberVacuumMbar(mAirExh, bfDpMbar, exhaustVfd, fansRunning) {
+    if (!fansRunning || mAirExh <= 10) return 0;
+    const ext = this.profile.chamber_sfb_extended;
+    const nomBfDp = this.profile.recovery_train.bag_filter.nominal_clean_dp_mbar;
+    const nomVfd = this.profile.recovery_train.exhaust_stack.nominal_vfd_pct;
+    const vfdDelta = exhaustVfd - nomVfd;
+    let effDelta = vfdDelta;
+    if (vfdDelta > 0) {
+      const choke = clip(1 - Math.max(0, bfDpMbar - 1.5) / 1.5, 0, 1);
+      effDelta = vfdDelta * choke;
+    }
+    return (
+      ext.nominal_vacuum_mbar +
+      ext.vacuum_flow_coeff_mbar_per_kgh * (mAirExh - 42000) +
+      ext.vacuum_bf_dp_coupling * Math.max(0, bfDpMbar - nomBfDp) +
+      ext.vacuum_fan_vfd_gain * effDelta
+    );
+  }
+
+  _computeAtomization(nozzleConfig, hppPressure, feedTs, clogSeverity, nOverride = null) {
+    const spec = this._getNozzleSpec(nozzleConfig);
+    const cfg = this.profile.empirical_model.hpp_atomization;
+    const nActive = nOverride != null ? nOverride : spec.active_nozzles;
+    let relief = spec.clog_relief_factor;
+    if (nOverride != null && nOverride >= 7) {
+      relief = Math.min(relief, nOverride === 7 ? 0.45 : 0.35);
+    }
+    const effCd = Math.max(0.5, 1.0 - Math.max(0, clogSeverity) * relief);
+    const fVisc = Math.max(0.5, 1.0 + cfg.viscosity_ts_slope * (feedTs - cfg.ts_ref_pct));
+    if (hppPressure <= 1.0 || nActive <= 0) {
+      return { nActive, kNozzle: spec.k_nozzle, effCd, smd: cfg.smd_ref_um, atomIdx: 0 };
+    }
+    const pAtomEff = hppPressure * effCd * effCd;
+    const smd =
+      cfg.smd_ref_um * (cfg.p_ref_bar / Math.max(pAtomEff, 40.0)) ** cfg.smd_pressure_exp * fVisc ** cfg.smd_visc_exp +
+      spec.smd_offset_um +
+      cfg.smd_clog_penalty_um * (1 - effCd);
+    const atomIdx = clip(
+      100 - cfg.atom_index_smd_weight * Math.abs(smd - cfg.smd_ref_um) - cfg.atom_index_clog_weight * (1 - effCd),
+      0,
+      100
+    );
+    return { nActive, kNozzle: spec.k_nozzle, effCd, smd, atomIdx };
+  }
+
+  _computeTargetHppBar(feedFlow, feedTs, nActive, kNozzle, effCd) {
+    if (this.hppTripped || feedFlow <= 1e-3 || nActive <= 0) return 0;
+    const cfg = this.profile.empirical_model.hpp_atomization;
+    const fVisc = Math.max(0.5, 1 + cfg.viscosity_ts_slope * (feedTs - cfg.ts_ref_pct));
+    const denom = Math.max(1e-6, nActive * effCd);
+    return kNozzle * (feedFlow / denom) ** 2 * fVisc;
+  }
+
+  _computeStage2Sfb(xCh, tExh, sfbAirTemp, sfbAirFlow, mS) {
+    const cfg = this.profile.empirical_model.stage2_sfb;
+    const drive = Math.max(0, (xCh - cfg.x_eq_pct) / (8.0 - cfg.x_eq_pct));
+    const tempF = Math.max(0.4, 1 + cfg.k_temp * (sfbAirTemp - cfg.t_ref_c));
+    const flowF = (Math.max(500, sfbAirFlow) / cfg.flow_ref_kgh) ** cfg.flow_exp;
+    const loadF = (cfg.solids_ref_kgh / Math.max(mS, 400)) ** cfg.load_exp;
+    const wetDamp = Math.max(cfg.wet_bed_damp_min, 1 - cfg.wet_bed_damp_slope * Math.max(0, xCh - cfg.wet_bed_threshold_pct));
+    const dxSfb = cfg.dx_nom_pct * drive ** cfg.drive_exp * tempF * flowF * loadF * wetDamp;
+    const xSfb = Math.max(cfg.x_eq_pct, xCh - dxSfb);
+    const tPSfb = cfg.bed_temp_coeff_texh * tExh + cfg.bed_temp_coeff_tsfb * sfbAirTemp + cfg.bed_temp_offset_c;
+    const dpPa = 950 * (Math.max(0, sfbAirFlow) / cfg.flow_ref_kgh) ** 1.5 * (Math.max(mS, 100) / cfg.solids_ref_kgh) ** 0.35;
+    return { xSfb, tPSfb, dpPa };
+  }
+
+  _splitVfbFlows(vfbTotal) {
+    const r = this.profile.nominal_setpoints.vfb_zone_flow_ratios;
+    const tot = Math.max(0, vfbTotal);
+    return [tot * r.zone1_drying, tot * r.zone2_drying, tot * r.zone3_cooling];
+  }
+
+  _computeStage3Vfb(xSfb, tPSfb, vfbTotal, z1T, z2T, z3T, mS) {
+    const [mV1, mV2, mV3] = this._splitVfbFlows(vfbTotal);
+    const cfg3 = this.profile.empirical_model.stage3_vfb;
+    const sRef = this.profile.empirical_model.stage2_sfb.solids_ref_kgh;
+    const loadExp = this.profile.empirical_model.stage2_sfb.load_exp;
+    const fLoad = (sRef / Math.max(mS, 400)) ** loadExp;
+
+    const z1 = cfg3.zone1;
+    const d1 = Math.max(0, (xSfb - z1.x_eq_pct) / (z1.x_in_ref_pct - z1.x_eq_pct));
+    const dx1 =
+      z1.dx_nom_pct *
+      d1 ** z1.drive_exp *
+      Math.max(0.3, 1 + z1.k_temp * (z1T - z1.t_ref_c)) *
+      (Math.max(100, mV1) / z1.flow_ref_kgh) ** z1.flow_exp *
+      fLoad;
+    const xV1 = Math.max(z1.x_eq_pct, xSfb - dx1);
+
+    const z2 = cfg3.zone2;
+    const d2 = Math.max(0, (xV1 - z2.x_eq_pct) / (z2.x_in_ref_pct - z2.x_eq_pct));
+    const dx2 =
+      z2.dx_nom_pct *
+      d2 ** z2.drive_exp *
+      Math.max(0.3, 1 + z2.k_temp * (z2T - z2.t_ref_c)) *
+      (Math.max(100, mV2) / z2.flow_ref_kgh) ** z2.flow_exp *
+      fLoad;
+    const xV2 = Math.max(z2.x_eq_pct, xV1 - dx2);
+
+    const z3 = cfg3.zone3_cooling;
+    const d3 = Math.max(0, (xV2 - z3.x_eq_pct) / (z3.x_in_ref_pct - z3.x_eq_pct));
+    const dx3 = z3.dx_nom_pct * d3 * (Math.max(100, mV3) / z3.flow_ref_kgh) ** z3.flow_exp;
+    const xFinal = Math.max(1.5, xV2 - dx3);
+
+    const tPV1 = tPSfb + 0.35 * (z1T - tPSfb) * Math.min(1.3, (Math.max(100, mV1) / z1.flow_ref_kgh) ** z1.flow_exp) - 3.0 * dx1;
+    const tPV2 = tPV1 + 0.4 * (z2T - tPV1) * Math.min(1.3, (Math.max(100, mV2) / z2.flow_ref_kgh) ** z2.flow_exp) - 2.5 * dx2;
+    const epsCool = 1 - Math.exp(-z3.cooling_ntu_nom * (Math.max(100, mV3) / z3.flow_ref_kgh) * (sRef / Math.max(mS, 400)) ** z3.solids_load_exp);
+    const tPOut = tPV2 - epsCool * (tPV2 - z3T);
+    return { mV1, mV2, mV3, xV1, xV2, xFinal, tPOut };
+  }
+
+  _solveEquilibrium({
+    feedFlow,
+    feedTs,
+    feedTemp,
+    nozzleConfig,
+    clogSeverity,
+    mainAirTemp,
+    mainAirFlow,
+    sfbAirTemp,
+    sfbAirFlow,
+    vfbFlow,
+    vfbZ1Temp,
+    vfbZ2Temp,
+    vfbZ3Temp,
+    hppPressureOverride = null,
+    activeNozzlesOverride = null,
+  }) {
+    const consts = this.profile.physical_constants;
+    const tAmb = this.intakeTempC;
+    const rhAmb = Number(this.profile.ambient.rh_pct);
+    const yAmb = humidityRatioFromTRh(tAmb, rhAmb, consts.p_atm_kpa);
+
+    const effTs = this.feedMedium === 'WATER' ? 0 : feedTs;
+    const q = Math.max(0, feedFlow);
+    const mS = q * (clip(effTs, 0, 95) / 100);
+    const mWIn = q - mS;
+    const hFeedIn = (mS * consts.cp_dry_solids_kj_kgk + mWIn * consts.cp_liquid_water_kj_kgk) * feedTemp;
+
+    const atomPre = this._computeAtomization(nozzleConfig, 180, feedTs, clogSeverity, activeNozzlesOverride);
+    const pHppStar = this._computeTargetHppBar(
+      feedFlow,
+      this.feedMedium === 'WATER' ? 48.0 : effTs,
+      atomPre.nActive,
+      atomPre.kNozzle,
+      atomPre.effCd
+    );
+    const pForAtom = hppPressureOverride == null ? pHppStar : hppPressureOverride;
+    const atom = this._computeAtomization(nozzleConfig, pForAtom, feedTs, clogSeverity, activeNozzlesOverride);
+
+    const mAirExhRaw = mainAirFlow + sfbAirFlow;
+    if (mAirExhRaw <= 10) {
+      return {
+        y_amb: yAmb,
+        hpp_pressure_bar: 0,
+        active_nozzles: atom.nActive,
+        effective_cd: atom.effCd,
+        droplet_smd_um: 65,
+        atomization_index: 0,
+        exhaust_temp_c: tAmb,
+        exhaust_rh_pct: rhAmb,
+        y_exh: yAmb,
+        chamber_exit_moisture_pct: 0,
+        sfb_exit_moisture_pct: 0,
+        sfb_bed_temp_c: tAmb,
+        sfb_dp_pa: 0,
+        vfb_z1_flow_kgh: 0,
+        vfb_z2_flow_kgh: 0,
+        vfb_z3_flow_kgh: 0,
+        vfb_z1_moisture_pct: 0,
+        vfb_z2_moisture_pct: 0,
+        powder_moisture_pct: 0,
+        powder_outlet_temp_c: tAmb,
+        q_loss_kw: 0,
+      };
+    }
+
+    const mAirExh = Math.max(1, mAirExhRaw);
+    const hMainIn = mainAirFlow * moistAirEnthalpy(mainAirTemp, yAmb, consts);
+    const hSfbIn = sfbAirFlow * moistAirEnthalpy(sfbAirTemp, yAmb, consts);
+    const uaKjh = this.profile.empirical_model.chamber_ua_loss_kw_k * 3600;
+    const st1 = this.profile.empirical_model.stage1_chamber_moisture;
+    const smdRef = this.profile.empirical_model.hpp_atomization.smd_ref_um;
+    const tsRef = this.profile.empirical_model.hpp_atomization.ts_ref_pct;
+
+    let tExh = 85.0;
+    let rhExh = st1.rh_exh_ref_pct;
+    let xCh = st1.x_ref_pct;
+    let xSfb = 4.6;
+    let tPSfb = 65.0;
+    let sfbDpPa = 950.0;
+    let yExh = yAmb;
+    let qLossKjh = 0;
+
+    if (feedFlow <= 1e-3) {
+      for (let i = 0; i < 15; i++) {
+        qLossKjh = uaKjh * (0.5 * (mainAirTemp + tExh) - tAmb);
+        const hAvail = hMainIn + hSfbIn - qLossKjh;
+        const tNew = (hAvail / mAirExh - yAmb * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yAmb * consts.cp_water_vapor_kj_kgk);
+        tExh = clip(0.7 * tNew + 0.3 * tExh, tAmb, mainAirTemp);
+      }
+      yExh = yAmb;
+      rhExh = rhFromTY(tExh, yExh, consts.p_atm_kpa);
+      xCh = st1.min_pct;
+      const s2 = this._computeStage2Sfb(xCh, tExh, sfbAirTemp, sfbAirFlow, 400);
+      xSfb = s2.xSfb;
+      tPSfb = s2.tPSfb;
+      sfbDpPa = s2.dpPa;
+    } else if (mS <= 1e-3) {
+      yExh = (mAirExh * yAmb + mWIn) / mAirExh;
+      for (let i = 0; i < 15; i++) {
+        qLossKjh = uaKjh * (0.5 * (mainAirTemp + tExh) - tAmb);
+        const hAvail = hMainIn + hSfbIn + hFeedIn - qLossKjh;
+        const tNew = (hAvail / mAirExh - yExh * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yExh * consts.cp_water_vapor_kj_kgk);
+        tExh = clip(0.7 * tNew + 0.3 * tExh, tAmb, mainAirTemp);
+      }
+      rhExh = rhFromTY(tExh, yExh, consts.p_atm_kpa);
+      xCh = 0;
+      xSfb = 0;
+      tPSfb = tExh - 15;
+      sfbDpPa = 950 * (Math.max(0, sfbAirFlow) / 5500) ** 1.5 * 0.65;
+    } else {
+      for (let i = 0; i < 25; i++) {
+        xCh = clip(
+          st1.x_ref_pct +
+            st1.k_texh * (tExh - st1.t_exh_ref_c) +
+            st1.k_rh * (rhExh - st1.rh_exh_ref_pct) +
+            st1.k_smd * (atom.smd - smdRef) +
+            st1.k_ts * (feedTs - tsRef),
+          st1.min_pct,
+          st1.max_pct
+        );
+        const s2 = this._computeStage2Sfb(xCh, tExh, sfbAirTemp, sfbAirFlow, mS);
+        xSfb = s2.xSfb;
+        tPSfb = s2.tPSfb;
+        sfbDpPa = s2.dpPa;
+        const mEvap12 = Math.max(0, mWIn - mS * wetToDryBasis(xSfb));
+        yExh = (mAirExh * yAmb + mEvap12) / mAirExh;
+        const hPSfb = (mS * consts.cp_dry_solids_kj_kgk + mS * wetToDryBasis(xSfb) * consts.cp_liquid_water_kj_kgk) * tPSfb;
+        qLossKjh = uaKjh * (0.5 * (mainAirTemp + tExh) - tAmb);
+        const hAvail = hMainIn + hSfbIn + hFeedIn - hPSfb - qLossKjh;
+        const tNew = (hAvail / mAirExh - yExh * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yExh * consts.cp_water_vapor_kj_kgk);
+        const tClamped = clip(tNew, tAmb, mainAirTemp);
+        const diff = Math.abs(tClamped - tExh);
+        tExh = 0.75 * tClamped + 0.25 * tExh;
+        rhExh = rhFromTY(tExh, yExh, consts.p_atm_kpa);
+        if (diff < 1e-8) break;
+      }
+    }
+
+    const s3 = this._computeStage3Vfb(xSfb, tPSfb, vfbFlow, vfbZ1Temp, vfbZ2Temp, vfbZ3Temp, mS);
+    if (mS <= 1e-3 && this.feedMedium === 'WATER') {
+      s3.xV1 = 0;
+      s3.xV2 = 0;
+      s3.xFinal = 0;
+      s3.tPOut = vfbZ3Temp + 6;
+    }
+
+    return {
+      y_amb: yAmb,
+      hpp_pressure_bar: pHppStar,
+      active_nozzles: atom.nActive,
+      effective_cd: atom.effCd,
+      droplet_smd_um: atom.smd,
+      atomization_index: atom.atomIdx,
+      exhaust_temp_c: tExh,
+      exhaust_rh_pct: rhExh,
+      y_exh: yExh,
+      chamber_exit_moisture_pct: xCh,
+      sfb_exit_moisture_pct: xSfb,
+      sfb_bed_temp_c: tPSfb,
+      sfb_dp_pa: sfbDpPa,
+      vfb_z1_flow_kgh: s3.mV1,
+      vfb_z2_flow_kgh: s3.mV2,
+      vfb_z3_flow_kgh: s3.mV3,
+      vfb_z1_moisture_pct: s3.xV1,
+      vfb_z2_moisture_pct: s3.xV2,
+      powder_moisture_pct: s3.xFinal,
+      powder_outlet_temp_c: s3.tPOut,
+      q_loss_kw: qLossKjh / 3600,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // SOP Sequence State Machine (16 Sequences + Exact Interlocks)
+  // -------------------------------------------------------------------------
+
+  _evaluateSequenceStates() {
+    const il = this.profile.sequences.interlocks;
+    const phase = this.phase;
+    const rank = STARTUP_PHASE_RANK[phase] ?? 0;
+    const busy = this.seqActive !== null;
+    const standbyTank = this.activeTank === 2 ? 1 : 2;
+    const activeTankLvl = this.tankLevels[this.activeTank] ?? 0;
+    const standbyTankLvl = this.tankLevels[standbyTank] ?? 0;
+    const standbyHpp = this.activeHpp === 2 ? 1 : 2;
+    const standbyHppLubeOk =
+      3.5 + (standbyHpp === 1 ? this.activeFaults.hpp_1_lube_oil_offset : this.activeFaults.hpp_2_lube_oil_offset) >= 2.5;
+    const standbyHppHealthy = !this.hppTrippedMap[standbyHpp] && standbyHppLubeOk;
+
+    const states = {};
+    const entry = (seq, status, ok, reasonEn = '', reasonZh = '') => {
+      if (this.seqActive === seq) {
+        states[seq] = { status: 'RUN', interlock_ok: true, reason_en: '', reason_zh: '' };
+      } else if (busy && status === 'FREE') {
+        states[seq] = {
+          status: 'INTLOCK',
+          interlock_ok: false,
+          reason_en: `Sequence ${this.seqActive} is currently running`,
+          reason_zh: `顺控 ${this.seqActive} 正在执行中`,
+        };
+      } else {
+        states[seq] = { status, interlock_ok: ok, reason_en: reasonEn, reason_zh: reasonZh };
+      }
+    };
+
+    if (this.preheaterRunning || rank >= 2 || this.completedSequences.has('AIR_INTAKE_HEAT_ON')) {
+      entry('AIR_INTAKE_HEAT_ON', 'END', true);
+    } else if (phase === 'COLD_STANDBY') {
+      entry('AIR_INTAKE_HEAT_ON', 'FREE', true);
+    } else {
+      entry('AIR_INTAKE_HEAT_ON', 'INTLOCK', false, 'Only available from Cold Standby', '仅在冷态停机状态下可启动');
+    }
+
+    if (['AIR_RUNNING', 'HEATED_READY', 'TRANSPORT_RUNNING', 'WATER_RUN', 'PRODUCTION'].includes(phase)) {
+      entry('AIR_ON', 'END', true);
+    } else if (['COLD_STANDBY', 'AIR_INTAKE_HEATED', 'HEAT_STOPPED'].includes(phase)) {
+      const needsPreheat =
+        this.outsideTempC < il.outside_temp_preheat_threshold_c &&
+        this.intakeTempC < il.outside_temp_preheat_threshold_c &&
+        !this.preheaterRunning;
+      if (needsPreheat) {
+        entry(
+          'AIR_ON',
+          'INTLOCK',
+          false,
+          `Outside air (${this.outsideTempC.toFixed(1)}°C) < ${il.outside_temp_preheat_threshold_c}°C: run Air Intake Heat On first`,
+          `室外温度 (${this.outsideTempC.toFixed(1)}°C) < ${il.outside_temp_preheat_threshold_c}°C：需先执行进风预热开 (Air Intake Heat On)`
+        );
+      } else {
+        entry('AIR_ON', 'FREE', true);
+      }
+    } else {
+      entry('AIR_ON', 'INTLOCK', false, 'Stop plant before restarting air', '需先完成停机后重启风机');
+    }
+
+    if (['HEATED_READY', 'TRANSPORT_RUNNING', 'WATER_RUN', 'PRODUCTION'].includes(phase)) {
+      entry('HEAT_ON', 'END', true);
+    } else if (['AIR_RUNNING', 'TRANSPORT_STOPPED'].includes(phase)) {
+      entry('HEAT_ON', 'FREE', true);
+    } else {
+      entry('HEAT_ON', 'INTLOCK', false, 'Run Air On first', '需先完成风机启动 (Air On)');
+    }
+
+    if (['TRANSPORT_RUNNING', 'WATER_RUN', 'PRODUCTION'].includes(phase)) {
+      entry('TRANSPORT_ON', 'END', true);
+    } else if (['HEATED_READY', 'WATER_STOPPED', 'EMPTYING_DONE'].includes(phase)) {
+      entry('TRANSPORT_ON', 'FREE', true);
+    } else {
+      entry('TRANSPORT_ON', 'INTLOCK', false, 'Run Heat On first', '需先完成塔体升温预热 (Heat On)');
+    }
+
+    if (['WATER_RUN', 'PRODUCTION'].includes(phase)) {
+      entry('WATER_ON', 'END', true);
+    } else if (phase === 'TRANSPORT_RUNNING') {
+      if (this.selected.use_tank !== this.selected.use_line) {
+        entry(
+          'WATER_ON',
+          'INTLOCK',
+          false,
+          'Selected Balance Tank and Feed Line must match',
+          '所选平衡罐与进料管线编号须保持一致'
+        );
+      } else {
+        entry('WATER_ON', 'FREE', true);
+      }
+    } else {
+      entry('WATER_ON', 'INTLOCK', false, 'Run Transport On first', '需先启动细粉输送与振动筛 (Transport On)');
+    }
+
+    if (phase === 'PRODUCTION') {
+      entry('PRODUCT_ON', 'END', true);
+    } else if (phase === 'WATER_RUN') {
+      const lvl = this.tankLevels[this.selected.use_tank] ?? activeTankLvl;
+      if (lvl < il.product_on_min_tank_level_pct) {
+        entry(
+          'PRODUCT_ON',
+          'INTLOCK',
+          false,
+          `Active Balance Tank level (${lvl.toFixed(1)}%) < ${il.product_on_min_tank_level_pct}%`,
+          `运行平衡罐液位 (${lvl.toFixed(1)}%) < ${il.product_on_min_tank_level_pct}%，不允许切料`
+        );
+      } else {
+        entry('PRODUCT_ON', 'FREE', true);
+      }
+    } else {
+      entry('PRODUCT_ON', 'INTLOCK', false, 'Run Water On first', '需先完成进水运行 (Water On)');
+    }
+
+    if (phase === 'PRODUCTION') {
+      if (this.feedShiftReady) entry('FEED_SHIFT_INITIAL', 'END', true);
+      else if (standbyTankLvl < il.feed_shift_min_standby_level_pct) {
+        entry(
+          'FEED_SHIFT_INITIAL',
+          'INTLOCK',
+          false,
+          `Standby Tank ${standbyTank} level (${standbyTankLvl.toFixed(1)}%) < ${il.feed_shift_min_standby_level_pct}%`,
+          `备用 ${standbyTank} 号罐液位 (${standbyTankLvl.toFixed(1)}%) < ${il.feed_shift_min_standby_level_pct}%`
+        );
+      } else entry('FEED_SHIFT_INITIAL', 'FREE', true);
+    } else {
+      entry('FEED_SHIFT_INITIAL', 'INTLOCK', false, 'Only available during Production', '仅在进料生产阶段可执行切罐准备');
+    }
+
+    if (phase === 'PRODUCTION') {
+      if (!this.feedShiftReady) {
+        entry('FEED_SHIFT_ON', 'INTLOCK', false, 'Run Feed Shift Initial first', '需先完成切罐准备 (Feed Shift Initial)');
+      } else if (standbyTankLvl < il.feed_shift_min_standby_level_pct) {
+        entry('FEED_SHIFT_ON', 'INTLOCK', false, `Standby Tank ${standbyTank} level too low`, `备用 ${standbyTank} 号罐液位过低`);
+      } else {
+        entry('FEED_SHIFT_ON', 'FREE', true);
+      }
+    } else {
+      entry('FEED_SHIFT_ON', 'INTLOCK', false, 'Only available during Production', '仅在进料生产阶段可执行在线切罐');
+    }
+
+    if (phase === 'PRODUCTION') {
+      if (!standbyHppHealthy) {
+        entry('SWAP_HPP', 'INTLOCK', false, `Standby HPP-${standbyHpp} not healthy`, `备用高压泵 HPP-${standbyHpp} 状态异常`);
+      } else {
+        entry('SWAP_HPP', 'FREE', true);
+      }
+    } else {
+      entry('SWAP_HPP', 'INTLOCK', false, 'Only available during Production', '仅在进料生产阶段可执行在线切泵');
+    }
+
+    entry('PRODUCT_OFF', phase === 'PRODUCTION' ? 'FREE' : 'INTLOCK', phase === 'PRODUCTION', 'Not currently in Production', '当前未处于进料生产状态');
+    entry('WATER_OFF', phase === 'WATER_RUN' ? 'FREE' : 'INTLOCK', phase === 'WATER_RUN', 'Run Product Off first', '需先执行停料切水 (Product Off)');
+    entry('POWDER_EMPTYING', phase === 'WATER_STOPPED' ? 'FREE' : phase === 'EMPTYING_DONE' ? 'END' : 'INTLOCK', phase === 'WATER_STOPPED' || phase === 'EMPTYING_DONE', 'Run Water Off first', '需先完成停水 (Water Off)');
+    entry(
+      'TRANSPORT_OFF',
+      ['WATER_STOPPED', 'EMPTYING_DONE', 'TRANSPORT_RUNNING'].includes(phase)
+        ? 'FREE'
+        : ['TRANSPORT_STOPPED', 'HEAT_STOPPED', 'COLD_STANDBY'].includes(phase)
+          ? 'END'
+          : 'INTLOCK',
+      ['WATER_STOPPED', 'EMPTYING_DONE', 'TRANSPORT_RUNNING', 'TRANSPORT_STOPPED', 'HEAT_STOPPED', 'COLD_STANDBY'].includes(phase),
+      'Run Water Off first',
+      '需先完成停水 (Water Off)'
+    );
+    entry(
+      'HEAT_OFF',
+      ['TRANSPORT_STOPPED', 'HEATED_READY'].includes(phase) ? 'FREE' : ['HEAT_STOPPED', 'COLD_STANDBY'].includes(phase) ? 'END' : 'INTLOCK',
+      ['TRANSPORT_STOPPED', 'HEATED_READY', 'HEAT_STOPPED', 'COLD_STANDBY'].includes(phase),
+      'Run Transport Off first',
+      '需先停止输送系统'
+    );
+    entry(
+      'AIR_OFF',
+      ['HEAT_STOPPED', 'AIR_RUNNING'].includes(phase) ? 'FREE' : phase === 'COLD_STANDBY' ? 'END' : 'INTLOCK',
+      ['HEAT_STOPPED', 'AIR_RUNNING', 'COLD_STANDBY'].includes(phase),
+      'Run Heat Off first',
+      '需先停止加热'
+    );
+    entry(
+      'AIR_INTAKE_HEAT_OFF',
+      ['COLD_STANDBY', 'AIR_INTAKE_HEATED'].includes(phase) && this.preheaterRunning ? 'FREE' : !this.preheaterRunning ? 'END' : 'INTLOCK',
+      !this.preheaterRunning || ['COLD_STANDBY', 'AIR_INTAKE_HEATED'].includes(phase),
+      'Run Air Off first',
+      '需先停止风机 (Air Off)'
+    );
+
+    return states;
+  }
+
+  _sequenceStepText(seq, frac) {
+    const map = {
+      AIR_INTAKE_HEAT_ON: ['Warming outside intake air above 18.0 °C interlock...', '正在将室外进风预热至 18.0 °C 以上...'],
+      AIR_ON: ['Starting fans, BF bottom heater (52 °C) & locking -1.2 mbar vacuum...', '启动各风机、布袋底部防结露加热 (52 °C) 并建立 -1.2 mbar 微负压...'],
+      HEAT_ON: ['Opening main steam XV-103, VFB heaters & Heat Recovery PP-102...', '开启主蒸汽总阀 XV-103、VFB蒸汽与余热回收泵 PP-102...'],
+      TRANSPORT_ON: ['Starting Roots blowers, VFB vibrator, sifters, hammers & RV-1..6...', '启动罗茨风机、VFB振动电机、振动筛、气锤与旋转阀 RV-1..6...'],
+      WATER_ON: ['Pressurizing water line (>=3.5 bar) & opening lances 1→5→3...', '建立进水线压力 (≥3.5 bar) 并对称开启喷枪 1→5→3...'],
+      PRODUCT_ON: ['Milk-push-water transition, T_main → 190 °C & 6 lances open...', '执行奶顶水过渡，主进风升至 190 °C 并开满 6 支生产喷枪...'],
+      FEED_SHIFT_INITIAL: ['Warming standby HPEX & pressurizing standby duplex strainer...', '预热备用板换并建立备用双联过滤器压力...'],
+      FEED_SHIFT_ON: ['Executing bumpless Feed Shift to standby tank & line...', '正在执行无扰动在线切罐至备用平衡罐与进料线...'],
+      SWAP_HPP: ['Synchronizing standby HPP lube/cooling & transferring discharge duty...', '同步备用高压泵油压并无扰动转移进料负荷...'],
+      PRODUCT_OFF: ['Flushing with water, diverting fines to VFB & closing lances...', '水顶奶冲洗、细粉切往VFB并按序关枪...'],
+      WATER_OFF: ['Closing steam valves, stopping HPP & closing remaining lances...', '关闭蒸汽阀、停止高压泵并关闭剩余喷枪...'],
+      POWDER_EMPTYING: ['Emptying residual powder through SFB, VFB & sifters...', '排空 SFB、VFB 与振动筛残留粉末...'],
+      TRANSPORT_OFF: ['Stopping RV-1..6, hammers, VFB vibrator, sifters & blowers...', '停止旋转阀、气锤、VFB振动电机、振动筛与罗茨风机...'],
+      HEAT_OFF: ['Closing steam valves & stopping heat recovery PP-102...', '关闭蒸汽阀并停止余热回收泵 PP-102...'],
+      AIR_OFF: ['Stopping fans & closing dampers (BF bottom heater remains ON)...', '按序停止风机并关闭风阀（保持布袋底部防结露加热）...'],
+      AIR_INTAKE_HEAT_OFF: ['Stopping intake air pre-heater PP-101 / HX-101...', '停止进风预热系统 PP-101 / HX-101...'],
+    };
+    return map[seq] || ['Executing sequence...', '正在执行顺控...'];
+  }
+
+  startSequence(sequenceName, force = false) {
+    const seq = String(sequenceName || '').toUpperCase();
+    if (!ALL_SEQUENCES.includes(seq)) throw new Error(`Unknown sequence '${sequenceName}'`);
+    if (!force) {
+      const states = this._evaluateSequenceStates();
+      const st = states[seq];
+      if (!st || st.status !== 'FREE') {
+        throw new Error(`${st?.reason_en || `Sequence ${seq} is ${st?.status}`} | ${st?.reason_zh || ''}`);
+      }
+    }
+    this.seqActive = seq;
+    this.seqElapsedS = 0;
+    this.seqDurationS = Math.max(1, Number(this.profile.sequences.step_durations_s?.[seq] ?? 10));
+    this.seqProgressPct = 0;
+    [this.seqStepEn, this.seqStepZh] = this._sequenceStepText(seq, 0);
+
+    this._logEvent(
+      'OPERATOR',
+      'SEQUENCE_STARTED',
+      `SOP Sequence started: ${seq} (${this.seqDurationS}s)`,
+      `启动 SOP 顺控：${seq}（预计 ${this.seqDurationS} 秒）`,
+      { sequence: seq, duration_s: this.seqDurationS, forced: force }
+    );
+    this._noteValidSequenceInitiated(seq);
+    this._recordOperatorAction('sequence_cmd', '', seq);
+    return this.getStateSnapshot();
+  }
+
+  _stepActiveSequence(dt) {
+    if (!this.seqActive) return;
+    const seq = this.seqActive;
+    this.seqElapsedS += dt;
+    const frac = Math.min(1, this.seqElapsedS / Math.max(1, this.seqDurationS));
+    this.seqProgressPct = roundN(frac * 100, 1);
+    [this.seqStepEn, this.seqStepZh] = this._sequenceStepText(seq, frac);
+    const completed = frac >= 1;
+
+    if (seq === 'AIR_INTAKE_HEAT_ON') {
+      this.preheaterRunning = true;
+      this.preheaterValvePct = roundN(55 * Math.min(1, frac * 1.4), 1);
+      const tgt = Math.max(this.outsideTempC, this.profile.air_train.intake_preheater.target_intake_temp_c);
+      this.intakeTempC = this.outsideTempC + frac * (tgt - this.outsideTempC);
+      if (completed) {
+        this.intakeTempC = tgt;
+        if (this.phase === 'COLD_STANDBY') this.phase = 'AIR_INTAKE_HEATED';
+      }
+    } else if (seq === 'AIR_ON') {
+      this.intakeDamperOpen = true;
+      this.stackDampersOpen = true;
+      this.bfBottomHeaterRunning = true;
+      this.bfBottomFanRunning = true;
+      const bfNom = Number(this.profile.recovery_train.bag_filter.nominal_bottom_temp_c);
+      this.bfBottomTempC = this.outsideTempC + Math.min(1, frac * 1.5) * (bfNom - this.outsideTempC);
+      if (frac >= 0.3) {
+        this.fanRoomFanRunning = true;
+        this.nozzleProtectFanRunning = true;
+        this.exhaustFanRunning = true;
+      }
+      if (frac >= 0.55) {
+        this.mainIntakeFanRunning = true;
+        this.sfbFanRunning = true;
+        this.vfbFansRunning = true;
+      }
+      if (completed) {
+        this.bfBottomTempC = bfNom;
+        this.phase = 'AIR_RUNNING';
+      }
+    } else if (seq === 'HEAT_ON') {
+      this.mainSteamIsoOpen = true;
+      if (this.channels.main_air_temp_c.value >= 110 || frac >= 0.5) {
+        this.vfbHeatEnabled = true;
+        this.heatRecoveryPumpRunning = true;
+      }
+      if (completed) {
+        this.vfbHeatEnabled = true;
+        this.heatRecoveryPumpRunning = true;
+        this.phase = 'HEATED_READY';
+      }
+    } else if (seq === 'TRANSPORT_ON') {
+      this.transportRunning = true;
+      this.sifter1Running = true;
+      for (const h of Object.values(this.hammers)) h.enabled = true;
+      if (completed) this.phase = 'TRANSPORT_RUNNING';
+    } else if (seq === 'WATER_ON') {
+      this.activeTank = this.selected.use_tank;
+      this.activeLine = this.selected.use_line;
+      this.activeHpp = this.selected.use_hpp;
+      this.waterSupplyValveOpen = true;
+      this.feedMedium = 'WATER';
+      this.transferPumpRunning[this.activeLine] = true;
+      this.transferPumpBar[this.activeLine] = roundN(4.2 * Math.min(1, frac * 2.5), 2);
+      this.hpexRunning[this.activeLine] = true;
+      this.hpexTempC[this.activeLine] = this.outsideTempC + frac * (65 - this.outsideTempC);
+      this.hppLubeRunning[this.activeHpp] = true;
+      this.hppCoolRunning[this.activeHpp] = true;
+      this.hppLubeBar[this.activeHpp] = roundN(3.5 * Math.min(1, frac * 3.0), 2);
+      if (frac >= 0.25) this.hppRunning[this.activeHpp] = true;
+      const targetCnt = frac < 0.45 ? 1 : frac < 0.7 ? 2 : 3;
+      this._setSymmetricalLances(this.activeLine, targetCnt);
+      if (completed) {
+        this.transferPumpBar[this.activeLine] = 4.2;
+        this.hpexTempC[this.activeLine] = 65;
+        this.hppLubeBar[this.activeHpp] = 3.5;
+        this.phase = 'WATER_RUN';
+      }
+    } else if (seq === 'PRODUCT_ON') {
+      this.feedMedium = 'PRODUCT';
+      this.waterSupplyValveOpen = frac < 0.35;
+      this.tankAgitators[this.activeTank] = true;
+      const targetCnt = frac < 0.35 ? 4 : frac < 0.65 ? 5 : 6;
+      this._setSymmetricalLances(this.activeLine, targetCnt);
+      if (completed) {
+        this.waterSupplyValveOpen = false;
+        this.setpoints.nozzle_config = '6x_std';
+        this._setSymmetricalLances(this.activeLine, 6);
+        this.phase = 'PRODUCTION';
+        for (const u of Object.values(this.equipmentUnits)) u.status = 'RUNNING';
+      }
+    } else if (seq === 'FEED_SHIFT_INITIAL') {
+      const sb = this.activeTank === 2 ? 1 : 2;
+      this.tankAgitators[sb] = true;
+      this.hpexRunning[sb] = true;
+      this.hpexTempC[sb] = this.hpexTempC[sb] + frac * (65 - this.hpexTempC[sb]);
+      this.transferPumpRunning[sb] = true;
+      this.transferPumpBar[sb] = roundN(4.2 * Math.min(1, frac * 1.4), 2);
+      if (completed) {
+        this.hpexTempC[sb] = 65;
+        this.transferPumpBar[sb] = 4.2;
+      }
+    } else if (seq === 'FEED_SHIFT_ON' && completed) {
+      const oldTank = this.activeTank;
+      const newTank = oldTank === 2 ? 1 : 2;
+      const openCnt = Math.max(4, this._totalOpenLances());
+      this.activeTank = newTank;
+      this.activeLine = newTank;
+      this.selected.use_tank = newTank;
+      this.selected.use_line = newTank;
+      this._setSymmetricalLances(newTank, openCnt);
+      this.transferPumpRunning[oldTank] = false;
+      this.transferPumpBar[oldTank] = 0;
+      this.hpexRunning[oldTank] = false;
+      this.transferPumpRunning[newTank] = true;
+      this.transferPumpBar[newTank] = 4.2;
+      this.hpexRunning[newTank] = true;
+      this.hpexTempC[newTank] = this.setpoints.feed_temp_c;
+      this._logEvent(
+        'SYSTEM',
+        'FEED_SHIFT_COMPLETED',
+        `Feed Shift completed: Tank ${oldTank} → Tank ${newTank}.`,
+        `在线切罐完成：${oldTank} 号罐 → ${newTank} 号罐。`,
+        { param: 'active_tank', old: oldTank, new: newTank }
+      );
+      this._recordOperatorAction('active_tank', oldTank, newTank);
+    } else if (seq === 'SWAP_HPP') {
+      const oldHpp = this.activeHpp;
+      const newHpp = oldHpp === 2 ? 1 : 2;
+      this.hppLubeRunning[newHpp] = true;
+      this.hppCoolRunning[newHpp] = true;
+      const faultOff = newHpp === 1 ? this.activeFaults.hpp_1_lube_oil_offset : this.activeFaults.hpp_2_lube_oil_offset;
+      this.hppLubeBar[newHpp] = Math.max(0, 3.5 * Math.min(1, frac * 3) + faultOff);
+      if (frac >= 0.3) this.hppRunning[newHpp] = true;
+      if (completed) {
+        this.activeHpp = newHpp;
+        this.selected.use_hpp = newHpp;
+        this.hppRunning[oldHpp] = false;
+        this.hppLubeRunning[oldHpp] = false;
+        this.hppCoolRunning[oldHpp] = false;
+        this.hppLubeBar[oldHpp] = 0;
+        this.hppVfdPct[oldHpp] = 0;
+        this.hppDischargeBar[oldHpp] = 0;
+        this._logEvent(
+          'SYSTEM',
+          'HPP_SWAPPED',
+          `Bumpless Swap HPP completed: HPP-${oldHpp} → HPP-${newHpp}.`,
+          `无扰动在线切泵完成：HPP-${oldHpp} → HPP-${newHpp}。`,
+          { param: 'active_hpp', old: oldHpp, new: newHpp }
+        );
+        this._recordOperatorAction('active_hpp', oldHpp, newHpp);
+      }
+    } else if (seq === 'PRODUCT_OFF') {
+      this.waterSupplyValveOpen = true;
+      this.feedMedium = 'WATER';
+      this.finesDivert = { line_a: 'VFB', line_b: 'VFB', line_c: 'VFB' };
+      this._setSymmetricalLances(this.activeLine, frac < 0.35 ? 5 : frac < 0.7 ? 4 : 3);
+      if (completed) this.phase = 'WATER_RUN';
+    } else if (seq === 'WATER_OFF') {
+      this.mainSteamIsoOpen = false;
+      this.vfbHeatEnabled = false;
+      if (frac >= 0.5) this._setSymmetricalLances(this.activeLine, 1);
+      if (completed) {
+        this.lances = { 1: Array(8).fill(false), 2: Array(8).fill(false) };
+        this.waterSupplyValveOpen = false;
+        this.feedMedium = 'NONE';
+        this.hppRunning[this.activeHpp] = false;
+        this.hppLubeRunning[this.activeHpp] = false;
+        this.hppCoolRunning[this.activeHpp] = false;
+        this.transferPumpRunning[this.activeLine] = false;
+        this.transferPumpBar[this.activeLine] = 0;
+        this.hpexRunning[this.activeLine] = false;
+        this.phase = 'WATER_STOPPED';
+      }
+    } else if (seq === 'POWDER_EMPTYING' && completed) {
+      this.phase = 'EMPTYING_DONE';
+    } else if (seq === 'TRANSPORT_OFF' && completed) {
+      this.transportRunning = false;
+      this.sifter1Running = false;
+      this.sifter2Running = false;
+      for (const h of Object.values(this.hammers)) {
+        h.enabled = false;
+        h.pulsing = false;
+      }
+      this.phase = 'TRANSPORT_STOPPED';
+    } else if (seq === 'HEAT_OFF') {
+      this.mainSteamIsoOpen = false;
+      this.vfbHeatEnabled = false;
+      this.heatRecoveryPumpRunning = false;
+      if (completed) this.phase = 'HEAT_STOPPED';
+    } else if (seq === 'AIR_OFF' && completed) {
+      this.vfbFansRunning = false;
+      this.sfbFanRunning = false;
+      this.mainIntakeFanRunning = false;
+      this.nozzleProtectFanRunning = false;
+      this.exhaustFanRunning = false;
+      this.fanRoomFanRunning = false;
+      this.stackDampersOpen = false;
+      this.intakeDamperOpen = false;
+      this.bfBottomHeaterRunning = true;
+      this.bfBottomFanRunning = true;
+      this.phase = 'COLD_STANDBY';
+    } else if (seq === 'AIR_INTAKE_HEAT_OFF' && completed) {
+      this.preheaterRunning = false;
+      this.preheaterValvePct = 0;
+      this.intakeTempC = this.outsideTempC;
+      this.phase = 'COLD_STANDBY';
+    }
+
+    if (completed) {
+      this.seqActive = null;
+      this.seqElapsedS = 0;
+      this.seqDurationS = 0;
+      this.seqProgressPct = 100;
+      this.completedSequences.add(seq);
+      if (seq === 'FEED_SHIFT_INITIAL') this.feedShiftReady = true;
+      else if (['FEED_SHIFT_ON', 'PRODUCT_OFF', 'WATER_OFF', 'AIR_OFF'].includes(seq)) this.feedShiftReady = false;
+      this._logEvent(
+        'SYSTEM',
+        'SEQUENCE_COMPLETED',
+        `SOP Sequence completed: ${seq} (Phase: ${this.phase})`,
+        `SOP 顺控执行完成：${seq}（当前状态：${this.phase}）`,
+        { sequence: seq, phase: this.phase }
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Fixed-Step Simulation Tick (dt = 1.0 s)
+  // -------------------------------------------------------------------------
+
+  _computeFaultInjection(simT) {
+    const sc = this.scenarios[this.currentScenarioId];
+    const faults = sc?.faults || [];
+    const inj = this._emptyFaults();
+    let anyActive = false;
+    let justTriggered = false;
+
+    for (const f of faults) {
+      const tStart = Number(f.trigger_time_s ?? 0);
+      const ramp = Math.max(0, Number(f.ramp_duration_s ?? 0));
+      const delta = Number(f.delta ?? 0);
+      const ftype = String(f.fault_type || '');
+      const tParam = String(f.target_param || '');
+      let val = 0;
+      if (simT >= tStart) {
+        anyActive = true;
+        val = ramp <= 1e-6 ? delta : delta * Math.min(1, (simT - tStart) / ramp);
+      }
+      if (ftype === 'feed_ts_offset') inj.feed_ts_offset += val;
+      else if (ftype === 'feed_flow_bias') inj.feed_flow_bias += val;
+      else if (ftype === 'main_air_temp_offset') inj.main_air_temp_offset += val;
+      else if (ftype === 'vfb_air_flow_offset') inj.vfb_air_flow_offset += val;
+      else if (ftype === 'vfb_flow_factor' && simT >= tStart) {
+        const frac = ramp <= 1e-6 ? 1 : Math.min(1, (simT - tStart) / ramp);
+        inj.vfb_flow_factor *= 1 + frac * (delta - 1);
+      } else if (ftype === 'nozzle_clog_severity') inj.clog_severity += val;
+      else if (ftype === 'bagfilter_pulse_air_offset') inj.bagfilter_pulse_air_offset += val;
+      else if (ftype === 'bagfilter_fouling_mbar' || ftype === 'bagfilter_fouling_dp') inj.bagfilter_fouling_mbar += val;
+      else if (ftype === 'active_tank_inflow_cut' || ftype === 'tank_inflow_loss') {
+        if (tParam.includes('tank_1')) inj.tank_1_inflow_cut = Math.min(1, inj.tank_1_inflow_cut + Math.abs(val));
+        else inj.tank_2_inflow_cut = Math.min(1, inj.tank_2_inflow_cut + Math.abs(val));
+      } else if (ftype === 'hpp_2_lube_oil_drop' || ftype === 'hpp_lube_oil_drop') {
+        if (tParam.includes('hpp_1')) inj.hpp_1_lube_oil_offset += val;
+        else inj.hpp_2_lube_oil_offset += val;
+      } else if (ftype === 'hpp_1_lube_oil_drop') inj.hpp_1_lube_oil_offset += val;
+    }
+
+    if (anyActive && !this.faultTriggered) {
+      this.faultTriggered = true;
+      justTriggered = true;
+    }
+    return { inj, justTriggered };
+  }
+
+  stepOnce() {
+    this.clock.step_count += 1;
+    this.clock.sim_time_s = roundN(this.clock.step_count * this.dtS, 4);
+    const simT = this.clock.sim_time_s;
+    const dt = this.dtS;
+
+    const { inj, justTriggered } = this._computeFaultInjection(simT);
+    this.activeFaults = inj;
+    if (justTriggered) {
+      const sc = this.scenarios[this.currentScenarioId];
+      this._logEvent(
+        'SCENARIO',
+        'FAULT_INJECTED',
+        `Process disturbance initiated (${sc.code}). Monitor telemetry and alarms.`,
+        `工艺扰动开始注入（${sc.code}），请关注仪表趋势与报警。`,
+        { scenario_id: sc.id }
+      );
+    }
+
+    // Active sequence & hammer pulsing
+    this._stepActiveSequence(dt);
+    const tInt = Math.round(simT);
+    for (const hg of Object.values(this.hammers)) {
+      hg.pulsing = hg.enabled && hg.interval_s > 0 && tInt > 0 && tInt % hg.interval_s === 0;
+    }
+
+    // PI controller + actuator slew limits
+    const sp = this.setpoints;
+    const piCfg = this.profile.controllers.exhaust_temp_to_feed_flow;
+    let targetFeedCmd = sp.feed_flow_kgh;
+    if (this.hppTripped) {
+      targetFeedCmd = 0;
+    } else if (this.controlMode === 'AUTO') {
+      const err = this.channels.exhaust_temp_c.value - sp.exhaust_temp_sp_c;
+      this.pi.lastError = err;
+      const qUnsat = this.pi.qBias + piCfg.kp_kgh_per_c * err + this.pi.integral;
+      targetFeedCmd = clip(qUnsat, piCfg.mv_min_kgh, piCfg.mv_max_kgh);
+      const satHi = qUnsat >= piCfg.mv_max_kgh && err > 0;
+      const satLo = qUnsat <= piCfg.mv_min_kgh && err < 0;
+      if (!piCfg.anti_windup || (!satHi && !satLo)) {
+        this.pi.integral += piCfg.ki_kgh_per_c_s * err * dt;
+        const totI = this.pi.qBias + this.pi.integral;
+        if (totI > piCfg.mv_max_kgh) this.pi.integral = piCfg.mv_max_kgh - this.pi.qBias;
+        else if (totI < piCfg.mv_min_kgh) this.pi.integral = piCfg.mv_min_kgh - this.pi.qBias;
+      }
+      this.pi.lastOutput = targetFeedCmd;
+    } else {
+      this.pi.lastError = this.channels.exhaust_temp_c.value - sp.exhaust_temp_sp_c;
+      this.pi.lastOutput = targetFeedCmd;
+    }
+
+    for (const k of SLEW_LIMITED_KEYS) {
+      const tgt = k === 'feed_flow_kgh' ? targetFeedCmd : Number(sp[k]);
+      const lim = this.profile.operating_limits?.[k];
+      let rate = lim ? Number(lim.rate_limit_per_s) : 1e9;
+      if (k === 'feed_flow_kgh' && this.hppTripped) rate = 1500;
+      this.actuatorCmds[k] = applySlewLimit(this.actuatorCmds[k], tgt, rate, dt);
+    }
+
+    const inProduction = this.phase === 'PRODUCTION';
+    const feedTsActual = clip(sp.feed_ts_pct + inj.feed_ts_offset, 25, 60);
+    const feedTempActual = inProduction ? sp.feed_temp_c : this.hpexTempC[this.activeLine];
+    const clogSeverity = clip(inj.clog_severity, 0, 0.45);
+
+    let targetFeedFlow = 0;
+    if (this.hppTripped) targetFeedFlow = 0;
+    else if (inProduction && this.seqActive !== 'PRODUCT_OFF') targetFeedFlow = Math.max(0, this.actuatorCmds.feed_flow_kgh + inj.feed_flow_bias);
+    else if (this.seqActive === 'PRODUCT_ON') targetFeedFlow = 1800 + (this.seqProgressPct / 100) * (sp.feed_flow_kgh - 1800);
+    else if (this.seqActive === 'WATER_ON') targetFeedFlow = 1800 * Math.max(0, (this.seqProgressPct / 100 - 0.2) / 0.8);
+    else if (this.phase === 'WATER_RUN' || this.seqActive === 'PRODUCT_OFF') targetFeedFlow = 1800;
+
+    const tIn = this.intakeTempC;
+    const targetMainFlow = this.mainIntakeFanRunning ? this.actuatorCmds.main_air_flow_kgh : 0;
+    const targetSfbFlow = this.mainIntakeFanRunning && this.sfbFanRunning ? this.actuatorCmds.sfb_air_flow_kgh : 0;
+    const targetVfbFlow = this.vfbFansRunning
+      ? Math.max(1500, this.actuatorCmds.vfb_air_flow_total_kgh * inj.vfb_flow_factor + inj.vfb_air_flow_offset)
+      : 0;
+
+    let targetMainTemp = tIn;
+    let targetSfbTemp = tIn;
+    if (this.mainSteamIsoOpen && this.mainIntakeFanRunning) {
+      let baseMainT = 165.0;
+      if (inProduction) baseMainT = this.actuatorCmds.main_air_temp_c;
+      else if (this.seqActive === 'PRODUCT_ON') baseMainT = 165.0 + (this.seqProgressPct / 100) * (this.actuatorCmds.main_air_temp_c - 165.0);
+      targetMainTemp = Math.max(120, baseMainT + inj.main_air_temp_offset);
+      targetSfbTemp = this.actuatorCmds.sfb_air_temp_c;
+    }
+
+    const feedFlowAct = this.channels.feed_flow_kgh.step(targetFeedFlow, dt);
+    const mainAirTempAct = this.channels.main_air_temp_c.step(targetMainTemp, dt);
+    const mainAirFlowAct = this.channels.main_air_flow_kgh.step(targetMainFlow, dt);
+    const sfbAirTempAct = this.channels.sfb_air_temp_c.step(targetSfbTemp, dt);
+    const sfbAirFlowAct = this.channels.sfb_air_flow_kgh.step(targetSfbFlow, dt);
+    const vfbFlowAct = this.channels.vfb_air_flow_total_kgh.step(targetVfbFlow, dt);
+    const vfbZ1TempAct = this.channels.vfb_z1_temp_c.step(this.vfbHeatEnabled && this.vfbFansRunning ? this.actuatorCmds.vfb_z1_temp_c : tIn, dt);
+    const vfbZ2TempAct = this.channels.vfb_z2_temp_c.step(this.vfbHeatEnabled && this.vfbFansRunning ? this.actuatorCmds.vfb_z2_temp_c : tIn, dt);
+    const vfbZ3TempAct = this.channels.vfb_z3_temp_c.step(this.vfbHeatEnabled && this.vfbFansRunning ? this.actuatorCmds.vfb_z3_temp_c : tIn, dt);
+
+    // Bag Filter Pulse Air, Active Cleaning, ΔP & Chamber Vacuum PI
+    const pulseBoost = Boolean(sp.bagfilter_pulse_boost);
+    const spPulse = this.actuatorCmds.bagfilter_pulse_air_sp_bar;
+    const targetPulse = pulseBoost ? Math.max(5.4, spPulse) : Math.max(0, spPulse + inj.bagfilter_pulse_air_offset);
+    const pulseAirAct = this.channels.bagfilter_pulse_air_bar.step(targetPulse, dt);
+
+    const bfCfg = this.profile.recovery_train.bag_filter;
+    const faultFoul = Math.max(0, inj.bagfilter_fouling_mbar);
+    if (!this.hammers.bag_filter.enabled && inProduction) {
+      this.bagfilterHammerOffFoulingMbar = Math.min(0.6, this.bagfilterHammerOffFoulingMbar + 0.004 * dt);
+    } else {
+      this.bagfilterHammerOffFoulingMbar = Math.max(0, this.bagfilterHammerOffFoulingMbar - 0.02 * dt);
+    }
+    if (faultFoul > 0.25 && (pulseBoost || pulseAirAct >= 4.8) && this.hammers.bag_filter.enabled) {
+      this.bagfilterFoulingCleanedMbar = Math.min(
+        Math.max(0, faultFoul - 0.25),
+        this.bagfilterFoulingCleanedMbar + bfCfg.pulse_boost_clean_rate_mbar_per_s * dt
+      );
+    } else if (faultFoul <= 1e-6) {
+      this.bagfilterFoulingCleanedMbar = 0;
+    }
+    const effBfFoul = Math.max(0, faultFoul - this.bagfilterFoulingCleanedMbar) + this.bagfilterHammerOffFoulingMbar;
+    const bfDpStar = this._computeBagfilterDp(mainAirFlowAct + sfbAirFlowAct + vfbFlowAct, pulseAirAct, effBfFoul, this.exhaustFanRunning);
+    const bfDpAct = this.channels.bagfilter_dp_mbar.step(bfDpStar, dt);
+
+    if (this.exhaustFanRunning) {
+      const vc = this.profile.controllers.chamber_vacuum_to_exhaust_fan;
+      const err = this.channels.chamber_pressure_mbar.value - this.actuatorCmds.chamber_pressure_sp_mbar;
+      this.vacPi.lastError = err;
+      const uUnsat = this.vacPi.vfdBias + vc.kp_pct_per_mbar * err + this.vacPi.integral;
+      const uCmd = clip(uUnsat, vc.mv_min_pct, vc.mv_max_pct);
+      const satHi = uUnsat >= vc.mv_max_pct && err > 0;
+      const satLo = uUnsat <= vc.mv_min_pct && err < 0;
+      if (!satHi && !satLo) {
+        this.vacPi.integral += vc.ki_pct_per_mbar_s * err * dt;
+        const totI = this.vacPi.vfdBias + this.vacPi.integral;
+        if (totI > vc.mv_max_pct) this.vacPi.integral = vc.mv_max_pct - this.vacPi.vfdBias;
+        else if (totI < vc.mv_min_pct) this.vacPi.integral = vc.mv_min_pct - this.vacPi.vfdBias;
+      }
+      this.vacPi.lastOutput = uCmd;
+      this.exhaustFanVfdPct = uCmd;
+    } else {
+      this.exhaustFanVfdPct = 0;
+    }
+    const pChStar = this._computeChamberVacuumMbar(mainAirFlowAct + sfbAirFlowAct, bfDpAct, this.exhaustFanVfdPct, this.exhaustFanRunning);
+    this.channels.chamber_pressure_mbar.step(pChStar, dt);
+
+    // HPP hydraulics, auto-nozzle & safety interlocks
+    const spec = this._getNozzleSpec(sp.nozzle_config);
+    let nOpen = this._totalOpenLances();
+    if (nOpen === 0 && inProduction) nOpen = spec.active_nozzles;
+    const atomPre = this._computeAtomization(sp.nozzle_config, 180, feedTsActual, clogSeverity, nOpen);
+    const pHppStar = this._computeTargetHppBar(feedFlowAct, this.feedMedium === 'WATER' ? 48 : feedTsActual, nOpen, atomPre.kNozzle, atomPre.effCd);
+    const hppPressAct = this.channels.hpp_pressure_bar.step(pHppStar, dt);
+
+    const nmCfg = this.profile.feed_train.nozzle_manifolds;
+    if (sp.auto_nozzle_mode && inProduction && !this.hppTripped) {
+      if (hppPressAct >= nmCfg.auto_open_pressure_bar) {
+        this.autoNozzleHighPTimerS += dt;
+        if (this.autoNozzleHighPTimerS >= nmCfg.auto_open_dwell_s) {
+          this.autoNozzleHighPTimerS = 0;
+          const arr = this.lances[this.activeLine];
+          const nextLance = this.openingSeq.find((n) => !arr[n - 1]);
+          if (nextLance) {
+            arr[nextLance - 1] = true;
+            const newCnt = this._totalOpenLances();
+            const cand = `${newCnt}x_std`;
+            if (this.profile.nozzle_configs[cand]) this.setpoints.nozzle_config = cand;
+            this._logEvent(
+              'SYSTEM',
+              'AUTO_NOZZLE_OPEN',
+              `Auto-Nozzle opened Lance ${nextLance} on Line ${this.activeLine} (HPP >= ${nmCfg.auto_open_pressure_bar} bar).`,
+              `自动喷枪开启 ${this.activeLine} 号线 ${nextLance} 号喷枪（高压泵 ≥ ${nmCfg.auto_open_pressure_bar} bar）。`,
+              { line: this.activeLine, lance: nextLance, open_count: newCnt }
+            );
+          }
+        }
+      } else {
+        this.autoNozzleHighPTimerS = 0;
+      }
+    }
+
+    // Dual HPP lube oil & run hours
+    for (const idx of [1, 2]) {
+      if (this.hppRunning[idx]) this.hppRunHours[idx] += dt / 3600;
+      if (this.hppLubeRunning[idx]) {
+        const off = idx === 1 ? inj.hpp_1_lube_oil_offset : inj.hpp_2_lube_oil_offset;
+        const tgt = Math.max(0, 3.5 + off);
+        this.hppLubeBar[idx] += Math.min(1, dt / 4) * (tgt - this.hppLubeBar[idx]);
+      } else {
+        this.hppLubeBar[idx] = 0;
+      }
+    }
+
+    // HPP Safety trip check
+    const tripBar = Number(this.profile.alarms.hpp_pressure_bar?.trip_bar ?? 320);
+    if (!this.hppTripped) {
+      if (hppPressAct >= 290) this.hppHighPressureTimerS += dt;
+      else this.hppHighPressureTimerS = Math.max(0, this.hppHighPressureTimerS - dt);
+      this.safetyInterlockWarn = this.hppHighPressureTimerS >= 15;
+      if (hppPressAct >= tripBar) {
+        this.hppTripped = true;
+        this.safetyInterlockWarn = true;
+      }
+    }
+    const lubeTripBar = Number(this.profile.alarms.hpp_lube_oil_pressure_bar?.lolo ?? 1.5);
+    if (this.hppRunning[this.activeHpp] && inProduction && this.seqActive !== 'SWAP_HPP' && this.hppLubeBar[this.activeHpp] <= lubeTripBar) {
+      this.hppTripped = true;
+      this.hppLubeTripped = true;
+    }
+    this.hppTrippedMap[this.activeHpp] = this.hppTripped;
+
+    // Solve coupled equilibrium & advance process channels
+    const eq = this._solveEquilibrium({
+      feedFlow: feedFlowAct,
+      feedTs: feedTsActual,
+      feedTemp: feedTempActual,
+      nozzleConfig: sp.nozzle_config,
+      clogSeverity,
+      mainAirTemp: mainAirTempAct,
+      mainAirFlow: mainAirFlowAct,
+      sfbAirTemp: sfbAirTempAct,
+      sfbAirFlow: sfbAirFlowAct,
+      vfbFlow: vfbFlowAct,
+      vfbZ1Temp: vfbZ1TempAct,
+      vfbZ2Temp: vfbZ2TempAct,
+      vfbZ3Temp: vfbZ3TempAct,
+      hppPressureOverride: hppPressAct,
+      activeNozzlesOverride: this._totalOpenLances(),
+    });
+
+    this.channels.exhaust_temp_c.step(eq.exhaust_temp_c, dt);
+    this.channels.exhaust_rh_pct.step(eq.exhaust_rh_pct, dt);
+    this.channels.chamber_exit_moisture_pct.step(eq.chamber_exit_moisture_pct, dt);
+    this.channels.sfb_exit_moisture_pct.step(eq.sfb_exit_moisture_pct, dt);
+    this.channels.vfb_z1_moisture_pct.step(eq.vfb_z1_moisture_pct, dt);
+    this.channels.vfb_z2_moisture_pct.step(eq.vfb_z2_moisture_pct, dt);
+    this.channels.powder_moisture_pct.step(eq.powder_moisture_pct, dt);
+    this.channels.powder_outlet_temp_c.step(eq.powder_outlet_temp_c, dt);
+
+    // Balance tank integration + LOLO auto-PRODUCT_OFF
+    const capKg = Math.max(100, Number(this.profile.feed_train.balance_tanks.capacity_kg));
+    for (const idx of [1, 2]) {
+      const cut = clip(idx === 1 ? inj.tank_1_inflow_cut : inj.tank_2_inflow_cut, 0, 1);
+      const supplying = idx === this.activeTank && this.feedMedium === 'PRODUCT' && inProduction && !this.hppTripped;
+      const qOut = supplying ? feedFlowAct : 0;
+      const qIn = supplying ? qOut * (1 - cut) : 0;
+      this.tankInflowsKgh[idx] = qIn;
+      if (Math.abs(qIn - qOut) > 1e-6) {
+        const dLvl = ((qIn - qOut) / (capKg * 3600)) * 100 * this.TANK_DRAIN_TRAINING_SCALE * dt;
+        this.tankLevels[idx] = clip(this.tankLevels[idx] + dLvl, 0, 100);
+      }
+    }
+    const loloPct = Number(this.profile.sequences.interlocks.auto_product_off_tank_lolo_pct ?? 6.0);
+    if (inProduction && !this.seqActive && this.tankLevels[this.activeTank] <= loloPct) {
+      this.tankRunDryTriggered = true;
+      this.startSequence('PRODUCT_OFF', true);
+      this._logEvent(
+        'ALARM',
+        'TANK_LOLO_AUTO_PRODUCT_OFF',
+        `SAFETY INTERLOCK: Tank ${this.activeTank} hit LOLO (<= ${loloPct}%) — auto-triggering PRODUCT_OFF!`,
+        `安全联锁：${this.activeTank} 号平衡罐触及低低限 (≤ ${loloPct}%)，自动触发停料切水！`,
+        { tank: this.activeTank, level_pct: roundN(this.tankLevels[this.activeTank], 2) }
+      );
+    }
+
+    this._publishState(feedTsActual, feedTempActual, sp.nozzle_config, clogSeverity, eq, true);
+    this._evaluateAlarms();
+    this._recordTrendPoint();
+    this._updateRecovery(simT, dt);
+    this._updateAssessmentStep(simT, dt);
+
+    const maxDur = Number(this.scenarios[this.currentScenarioId]?.max_duration_s ?? 600);
+    if (this.isExamActive && simT >= maxDur) {
+      this.finishTraining('TIME_LIMIT');
+    }
+  }
+
+  _publishState(feedTsActual, feedTempActual, nozzleConfig, clogSeverity, eq, integrateTotals) {
+    const consts = this.profile.physical_constants;
+    const tAmb = this.intakeTempC;
+    const rhAmb = Number(this.profile.ambient.rh_pct);
+    const yAmb = eq.y_amb;
+
+    const feedFlow = this.channels.feed_flow_kgh.value;
+    const hppPress = this.channels.hpp_pressure_bar.value;
+    const mainAirTemp = this.channels.main_air_temp_c.value;
+    const mainAirFlow = this.channels.main_air_flow_kgh.value;
+    const sfbAirTemp = this.channels.sfb_air_temp_c.value;
+    const sfbAirFlow = this.channels.sfb_air_flow_kgh.value;
+    const vfbFlow = this.channels.vfb_air_flow_total_kgh.value;
+    const vfbZ1Temp = this.channels.vfb_z1_temp_c.value;
+    const vfbZ2Temp = this.channels.vfb_z2_temp_c.value;
+    const vfbZ3Temp = this.channels.vfb_z3_temp_c.value;
+
+    const tExh = this.channels.exhaust_temp_c.value;
+    const rhExh = this.channels.exhaust_rh_pct.value;
+    const pChMbar = this.channels.chamber_pressure_mbar.value;
+    const bfDpMbar = this.channels.bagfilter_dp_mbar.value;
+    const pulseAirBar = this.channels.bagfilter_pulse_air_bar.value;
+    const xCh = this.channels.chamber_exit_moisture_pct.value;
+    const xSfb = this.channels.sfb_exit_moisture_pct.value;
+    const xV1 = this.channels.vfb_z1_moisture_pct.value;
+    const xV2 = this.channels.vfb_z2_moisture_pct.value;
+    const xFinal = this.channels.powder_moisture_pct.value;
+    const tPOut = this.channels.powder_outlet_temp_c.value;
+
+    // Exact Mass Balance
+    const effTs = this.feedMedium === 'WATER' ? 0 : feedTsActual;
+    const mS = Math.max(0, feedFlow) * (clip(effTs, 0, 95) / 100);
+    const mWIn = Math.max(0, feedFlow) - mS;
+    const mAirExh = mainAirFlow + sfbAirFlow;
+    const cyCfg = this.profile.empirical_model.cyclone;
+    const mFinesRet = mS * cyCfg.entrained_solids_fraction * cyCfg.recovery_efficiency;
+    const mSLoss = mS * cyCfg.entrained_solids_fraction * (1 - cyCfg.recovery_efficiency);
+    const mSProd = mS - mSLoss;
+    const cycloneDpPa = cyCfg.nominal_dp_pa * (Math.max(0, mAirExh) / cyCfg.nominal_exhaust_air_kgh) ** 2;
+
+    let mPowder = 0;
+    let mStackLoss = 0;
+    let mEvapTotal = 0;
+    if (feedFlow > 1e-6) {
+      if (mS <= 1e-6) {
+        mEvapTotal = feedFlow;
+      } else {
+        mPowder = mSProd / (1 - xFinal / 100);
+        mStackLoss = mSLoss / (1 - xSfb / 100);
+        mEvapTotal = mWIn - mPowder * (xFinal / 100) - mStackLoss * (xSfb / 100);
+      }
+    }
+    const massBalanceError = Math.abs(feedFlow - (mPowder + mEvapTotal + mStackLoss));
+
+    // Psychrometrics
+    const mEvap12 = feedFlow <= 1e-6 ? 0 : mS <= 1e-6 ? mEvapTotal : Math.max(0, mWIn - mS * wetToDryBasis(xSfb));
+    const mEvapVfb = Math.max(0, mEvapTotal - mEvap12);
+    const yExh = mAirExh > 1 ? (mAirExh * yAmb + mEvap12) / mAirExh : yAmb;
+    const tDew = dewpointCFromY(yExh, consts.p_atm_kpa);
+    const dewMargin = tExh - tDew;
+
+    // SFB Lower/Upper Bed Temps
+    let tPSfb = tAmb;
+    let sfbDpPa = 0;
+    let sfbLower = tAmb;
+    let sfbUpper = tAmb;
+    let sfbDiff = 0;
+    if (mAirExh > 10 && mS > 1e-3) {
+      const s2 = this._computeStage2Sfb(xCh, tExh, sfbAirTemp, sfbAirFlow, mS);
+      tPSfb = s2.tPSfb;
+      sfbDpPa = s2.dpPa;
+      const ext = this.profile.chamber_sfb_extended;
+      sfbLower = tPSfb + ext.sfb_lower_offset_c + ext.sfb_lower_air_coeff * (sfbAirTemp - 95);
+      sfbUpper =
+        tPSfb +
+        ext.sfb_upper_offset_c +
+        ext.sfb_upper_wet_xch_coeff * Math.max(0, xCh - 8) +
+        ext.sfb_upper_cool_exh_coeff * Math.max(0, 85 - tExh);
+      sfbDiff = sfbLower - sfbUpper;
+    } else if (mAirExh > 10) {
+      tPSfb = tExh;
+      sfbLower = tExh;
+      sfbUpper = tExh;
+      sfbDpPa = sfbAirFlow > 10 ? 950 * (sfbAirFlow / 5500) ** 1.5 * 0.65 : 0;
+    }
+
+    const [mV1, mV2, mV3] = this._splitVfbFlows(vfbFlow);
+    const mAirVfb = mV1 + mV2 + mV3;
+    const mAirBf = mAirExh + mAirVfb;
+
+    // Bag Filter Outlet Temp & RH
+    let tBfOut = tAmb;
+    let rhBfOut = rhAmb;
+    if (mAirBf > 1) {
+      let yVfbExh = yAmb;
+      let tVfbExh = tAmb;
+      if (mAirVfb > 1) {
+        yVfbExh = (mAirVfb * yAmb + mEvapVfb) / mAirVfb;
+        const hVfbIn =
+          mV1 * moistAirEnthalpy(vfbZ1Temp, yAmb, consts) +
+          mV2 * moistAirEnthalpy(vfbZ2Temp, yAmb, consts) +
+          mV3 * moistAirEnthalpy(vfbZ3Temp, yAmb, consts);
+        const hPSfb = mS > 1e-3 ? (mS * consts.cp_dry_solids_kj_kgk + mS * wetToDryBasis(xSfb) * consts.cp_liquid_water_kj_kgk) * tPSfb : 0;
+        const hPOut = mS > 1e-3 ? (mS * consts.cp_dry_solids_kj_kgk + mS * wetToDryBasis(xFinal) * consts.cp_liquid_water_kj_kgk) * tPOut : 0;
+        const hVfbOut = hVfbIn + hPSfb - hPOut;
+        tVfbExh = clip((hVfbOut / mAirVfb - yVfbExh * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yVfbExh * consts.cp_water_vapor_kj_kgk), tAmb, 120);
+      }
+      const yBf = (mAirExh * yExh + mAirVfb * yVfbExh) / mAirBf;
+      const hBf = (mAirExh * moistAirEnthalpy(tExh, yExh, consts) + mAirVfb * moistAirEnthalpy(tVfbExh, yVfbExh, consts)) / mAirBf;
+      const ductLoss = this.profile.recovery_train.bag_filter.duct_heat_loss_c;
+      tBfOut = Math.max(tAmb, (hBf - yBf * consts.h_fg0_kj_kg) / (consts.cp_dry_air_kj_kgk + yBf * consts.cp_water_vapor_kj_kgk) - ductLoss);
+      rhBfOut = rhFromTY(tBfOut, yBf, consts.p_atm_kpa);
+    }
+
+    // Energy, Heat Recovery & Steam Valves S1/S2
+    const hAmb = moistAirEnthalpy(tAmb, yAmb, consts);
+    const qMainKw = (mainAirFlow / 3600) * Math.max(0, moistAirEnthalpy(mainAirTemp, yAmb, consts) - hAmb);
+    const qSfbKw = (sfbAirFlow / 3600) * Math.max(0, moistAirEnthalpy(sfbAirTemp, yAmb, consts) - hAmb);
+    const qV1Kw = (mV1 / 3600) * Math.max(0, moistAirEnthalpy(vfbZ1Temp, yAmb, consts) - hAmb);
+    const qV2Kw = (mV2 / 3600) * Math.max(0, moistAirEnthalpy(vfbZ2Temp, yAmb, consts) - hAmb);
+    const qTotalKw = qMainKw + qSfbKw + qV1Kw + qV2Kw;
+    const etaThermal = clip((100 * (mainAirTemp - tExh)) / Math.max(1, mainAirTemp - tAmb), 0, 100);
+    const specEnergy = (qTotalKw * 3600) / Math.max(mEvapTotal, 1);
+
+    const hrCfg = this.profile.air_train.heat_recovery;
+    const stmCfg = this.profile.air_train.main_steam_heater;
+    let tAfterHr = tAmb;
+    let qHrKw = 0;
+    if (this.heatRecoveryPumpRunning && mainAirFlow > 10 && tBfOut > tAmb) {
+      tAfterHr = tAmb + hrCfg.effectiveness * (tBfOut - tAmb);
+      qHrKw = (mainAirFlow / 3600) * Math.max(0, moistAirEnthalpy(tAfterHr, yAmb, consts) - hAmb);
+    }
+    let qSteamMainKw = 0;
+    let s1Pct = 0;
+    let s2Pct = 0;
+    if (this.mainSteamIsoOpen && mainAirFlow > 10) {
+      qSteamMainKw = Math.max(0, qMainKw - qHrKw);
+      const uStm = clip((100 * qSteamMainKw) / Math.max(1, stmCfg.rated_steam_duty_kw), 0, 100);
+      s1Pct = clip(uStm * stmCfg.s1_ratio_gain, 0, 100);
+      s2Pct = clip(uStm * stmCfg.s2_ratio_gain, 0, 100);
+    }
+    const qLossKw = mAirExh > 10 ? this.profile.empirical_model.chamber_ua_loss_kw_k * (0.5 * (mainAirTemp + tExh) - tAmb) : 0;
+
+    // Fines line pressures
+    const fl = this.profile.recovery_train.fines_transport_lines;
+    const fRatio = mFinesRet > 1 ? Math.max(0.25, mFinesRet / 200.59) ** 1.1 : 0.55;
+    const fPA = this.transportRunning ? fl.line_a.nominal_pressure_mbar * fRatio + this.activeFaults.fines_block_a_mbar : 0;
+    const fPB = this.transportRunning ? fl.line_b.nominal_pressure_mbar * fRatio + this.activeFaults.fines_block_b_mbar : 0;
+    const fPC = this.transportRunning ? fl.line_c.nominal_pressure_mbar * fRatio + this.activeFaults.fines_block_c_mbar : 0;
+    const finesLineKpa = 18 * (Math.max(0, mFinesRet) / 200.6) ** 1.2;
+
+    // HPP & Atomization
+    const nOpen = this._totalOpenLances();
+    const atom = this._computeAtomization(nozzleConfig, hppPress, feedTsActual, clogSeverity, nOpen);
+    const hppSpeedPct = this.hppTripped || feedFlow <= 1e-3 ? 0 : clip((feedFlow / 4000) * 100, 0, 100);
+    const hppPowerKw = this.hppTripped || feedFlow <= 1e-3 ? 0 : (((feedFlow / 1120) / 3600) * (hppPress * 100)) / 0.82;
+    const feedDensity = this._computeFeedDensity(feedTsActual, feedTempActual, this.feedMedium === 'WATER');
+    const duplexDp = this._computeDuplexDp(feedFlow, feedTsActual, this.activeFaults.duplex_filter_fouling_bar);
+
+    // Dual HPP VFD / Discharge
+    const actVfd = this.hppRunning[this.activeHpp] ? clip((100 * feedFlow) / 4200, 0, 100) : 0;
+    const otherHpp = this.activeHpp === 2 ? 1 : 2;
+    if (this.seqActive === 'SWAP_HPP') {
+      const ramp = clip((this.seqProgressPct / 100 - 0.3) / 0.65, 0, 1);
+      this.hppVfdPct[this.activeHpp] = roundN(actVfd * (1 - ramp), 1);
+      this.hppVfdPct[otherHpp] = roundN(actVfd * ramp, 1);
+      this.hppDischargeBar[this.activeHpp] = roundN(hppPress, 2);
+      this.hppDischargeBar[otherHpp] = roundN(hppPress * ramp, 2);
+    } else {
+      this.hppVfdPct[this.activeHpp] = roundN(actVfd, 1);
+      this.hppVfdPct[otherHpp] = 0;
+      this.hppDischargeBar[this.activeHpp] = roundN(hppPress, 2);
+      this.hppDischargeBar[otherHpp] = 0;
+    }
+
+    // Quality classification & totals
+    this.wallBuildupRisk = this.phase === 'PRODUCTION' && (tExh < 75 || rhExh > 20);
+    let productStatus = 'ON_SPEC';
+    if (this.hppTripped) productStatus = 'OFF_SPEC_REWORK';
+    else if (this.phase === 'PRODUCTION') {
+      if (xFinal > 3.8 || tPOut > 42.0) productStatus = 'OFF_SPEC_REWORK';
+      else if (xFinal < 2.2 || xFinal > 3.4 || tPOut > 38.0) productStatus = 'WARNING';
+    }
+    if (integrateTotals) {
+      this.cumulativePowderKg += Math.max(0, mPowder) * (this.dtS / 3600);
+      this.cumulativeWaterEvapKg += Math.max(0, mEvapTotal) * (this.dtS / 3600);
+    }
+
+    // 10 core equipment running states
+    if (this.phase === 'COLD_STANDBY') {
+      for (const u of Object.values(this.equipmentUnits)) u.status = 'IDLE';
+    } else if (this.hppTripped) {
+      this.equipmentUnits.hpp.status = 'TRIPPED';
+      this.equipmentUnits.feed_system.status = 'IDLE';
+    } else {
+      this.equipmentUnits.air_handling.status = this.mainIntakeFanRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.main_chamber.status = this.mainIntakeFanRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.sfb.status = this.sfbFanRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.vfb.status = this.vfbFansRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.cyclone.status = this.exhaustFanRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.fines_return.status = this.transportRunning ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.powder_outlet.status = this.sifter1Running || this.sifter2Running ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.feed_system.status = this.phase === 'PRODUCTION' || this.phase === 'WATER_RUN' ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.hpp.status = this.hppRunning[this.activeHpp] ? 'RUNNING' : 'IDLE';
+      this.equipmentUnits.nozzle_bank.status = nOpen > 0 ? 'RUNNING' : 'IDLE';
+    }
+
+    const splitOff = this.profile.chamber_sfb_extended.exhaust_tx_split_offset_c;
+    const frCfg = this.profile.air_train.fan_room_supply;
+    const fanRoomP = this.fanRoomFanRunning ? frCfg.nominal_room_pressure_mbar : 0;
+    const fanRoomT = this.fanRoomFanRunning ? tAmb + frCfg.room_temp_offset_c : this.outsideTempC;
+    const pChPa = pChMbar * 100;
+
+    this.pv = {
+      feed_flow_kgh: roundN(feedFlow, 2),
+      feed_ts_pct: roundN(feedTsActual, 2),
+      feed_temp_c: roundN(feedTempActual, 2),
+      balance_tank_level_pct: roundN(this.tankLevels[this.activeTank], 2),
+      active_tank_level_pct: roundN(this.tankLevels[this.activeTank], 2),
+      duplex_filter_dp_bar: roundN(duplexDp, 2),
+      feed_density_kg_m3: roundN(feedDensity, 2),
+      hpp_pressure_bar: roundN(Math.max(0, hppPress), 2),
+      hpp_lube_oil_pressure_bar: roundN(this.hppLubeBar[this.activeHpp], 2),
+      hpp_tripped: this.hppTripped,
+      hpp_speed_pct: roundN(hppSpeedPct, 2),
+      hpp_power_kw: roundN(hppPowerKw, 2),
+      safety_interlock_warn: this.safetyInterlockWarn,
+      droplet_smd_um: roundN(atom.smd, 2),
+      atomization_index: roundN(atom.atomIdx, 2),
+      active_nozzles: atom.nActive,
+      effective_cd: roundN(atom.effCd, 4),
+      main_air_temp_c: roundN(mainAirTemp, 2),
+      main_air_flow_kgh: roundN(mainAirFlow, 1),
+      exhaust_air_flow_kgh: roundN(mAirExh, 1),
+      chamber_pressure_mbar: roundN(pChMbar, 2),
+      chamber_pressure_pa: roundN(pChPa, 2),
+      chamber_pressure_mmh2o: roundN(pChPa / 9.80665, 2),
+      exhaust_temp_c: roundN(tExh, 2),
+      exhaust_temp_1_c: roundN(tExh + splitOff, 2),
+      exhaust_temp_2_c: roundN(tExh - splitOff, 2),
+      exhaust_rh_pct: roundN(clip(rhExh, 0, 100), 2),
+      exhaust_dewpoint_c: roundN(tDew, 2),
+      dewpoint_margin_c: roundN(dewMargin, 2),
+      exhaust_humidity_g_kg: roundN(yExh * 1000, 2),
+      wall_buildup_risk: this.wallBuildupRisk,
+      sfb_air_temp_c: roundN(sfbAirTemp, 2),
+      sfb_air_flow_kgh: roundN(sfbAirFlow, 1),
+      sfb_bed_temp_c: roundN(tPSfb, 2),
+      sfb_lower_temp_c: roundN(sfbLower, 2),
+      sfb_upper_temp_c: roundN(sfbUpper, 2),
+      sfb_temp_diff_c: roundN(sfbDiff, 2),
+      sfb_bed_dp_mbar: roundN(sfbDpPa / 100, 2),
+      sfb_dp_pa: roundN(sfbDpPa, 1),
+      vfb_air_flow_total_kgh: roundN(vfbFlow, 1),
+      vfb_z1_flow_kgh: roundN(mV1, 1),
+      vfb_z2_flow_kgh: roundN(mV2, 1),
+      vfb_z3_flow_kgh: roundN(mV3, 1),
+      vfb_z1_temp_c: roundN(vfbZ1Temp, 2),
+      vfb_z2_temp_c: roundN(vfbZ2Temp, 2),
+      vfb_z3_temp_c: roundN(vfbZ3Temp, 2),
+      chamber_exit_moisture_pct: roundN(xCh, 2),
+      sfb_exit_moisture_pct: roundN(xSfb, 2),
+      vfb_z1_moisture_pct: roundN(xV1, 2),
+      vfb_z2_moisture_pct: roundN(xV2, 2),
+      powder_moisture_pct: roundN(Math.max(0, xFinal), 2),
+      powder_outlet_temp_c: roundN(tPOut, 2),
+      cyclone_dp_pa: roundN(cycloneDpPa, 1),
+      fines_return_flow_kgh: roundN(mFinesRet, 2),
+      fines_line_pressure_kpa: roundN(finesLineKpa, 2),
+      fines_line_a_pressure_mbar: roundN(fPA, 2),
+      fines_line_b_pressure_mbar: roundN(fPB, 2),
+      fines_line_c_pressure_mbar: roundN(fPC, 2),
+      bagfilter_dp_mbar: roundN(Math.max(0, bfDpMbar), 2),
+      bagfilter_pulse_air_bar: roundN(pulseAirBar, 2),
+      bagfilter_bottom_temp_c: roundN(this.bfBottomTempC, 2),
+      bagfilter_outlet_temp_c: roundN(tBfOut, 2),
+      bagfilter_outlet_rh_pct: roundN(rhBfOut, 2),
+      outside_air_temp_c: roundN(this.outsideTempC, 2),
+      fan_room_temp_c: roundN(fanRoomT, 2),
+      fan_room_pressure_mbar: roundN(fanRoomP, 2),
+      ambient_temp_c: roundN(tAmb, 2),
+      ambient_rh_pct: roundN(rhAmb, 2),
+    };
+
+    this.quality = {
+      dry_solids_kgh: roundN(mS, 2),
+      powder_production_kgh: roundN(mPowder, 2),
+      cumulative_powder_kg: roundN(this.cumulativePowderKg, 2),
+      water_evaporation_kgh: roundN(mEvapTotal, 2),
+      cumulative_water_evap_kg: roundN(this.cumulativeWaterEvapKg, 2),
+      stack_powder_loss_kgh: roundN(mStackLoss, 2),
+      mass_balance_error_kgh: massBalanceError,
+      heater_duty_main_kw: roundN(qMainKw, 2),
+      heater_steam_main_kw: roundN(qSteamMainKw, 2),
+      heat_recovery_duty_kw: roundN(qHrKw, 2),
+      heater_duty_total_kw: roundN(qTotalKw, 2),
+      chamber_heat_loss_kw: roundN(qLossKw, 2),
+      thermal_efficiency_pct: roundN(etaThermal, 2),
+      specific_energy_kj_kg: roundN(specEnergy, 1),
+      product_status: productStatus,
+      training_only: true,
+      reserved_metrics: {
+        bulk_density_g_ml: { status: 'RESERVED_UNCALIBRATED', value: null, unit: 'g/mL', label_en: 'Bulk Density (Tapped)', label_zh: '振实堆密度' },
+        particle_size_d50_um: { status: 'RESERVED_UNCALIBRATED', value: null, unit: 'µm', label_en: 'Particle Size D50', label_zh: '粉体中位粒径 D50' },
+        insolubility_index_ml: { status: 'RESERVED_UNCALIBRATED', value: null, unit: 'mL', label_en: 'Insolubility Index (ADPI)', label_zh: '不溶度指数' },
+        free_fat_pct: { status: 'RESERVED_UNCALIBRATED', value: null, unit: '%', label_en: 'Surface Free Fat', label_zh: '表面游离脂肪' },
+      },
+    };
+
+    // Build structured V0.2 subsystem dicts
+    this._lastThermalCache = { tAfterHr, qHrKw, qSteamMainKw, s1Pct, s2Pct, duplexDp, feedDensity, fPA, fPB, fPC, tBfOut, rhBfOut, mFinesRet, mStackLoss, sfbDpPa, sfbLower, sfbUpper, sfbDiff };
+    this._rebuildV02Subsystems();
+  }
+
+  _rebuildV02Subsystems() {
+    const atCfg = this.profile.air_train;
+    const ftCfg = this.profile.feed_train;
+    const chCfg = this.profile.chamber_sfb_extended;
+    const vfbCfg = this.profile.vfb_zones;
+    const recCfg = this.profile.recovery_train;
+    const c = this._lastThermalCache;
+
+    const feedFlow = this.channels.feed_flow_kgh.value;
+    const mainAirFlow = this.channels.main_air_flow_kgh.value;
+    const sfbAirFlow = this.channels.sfb_air_flow_kgh.value;
+    const sfbAirTemp = this.channels.sfb_air_temp_c.value;
+    const vfbFlow = this.channels.vfb_air_flow_total_kgh.value;
+    const tIn = this.intakeTempC;
+
+    this.airTrainState = {
+      outside_temp_c: roundN(this.outsideTempC, 2),
+      intake_temp_c: roundN(tIn, 2),
+      intake_damper_open: this.intakeDamperOpen,
+      preheater_running: this.preheaterRunning,
+      preheater_valve_pct: roundN(this.preheaterValvePct, 1),
+      fan_room_fan_running: this.fanRoomFanRunning,
+      fan_room_fan_vfd_pct: roundN(this.fanRoomFanRunning ? atCfg.fan_room_supply.nominal_vfd_pct : 0, 1),
+      fan_room_pressure_mbar: roundN(this.fanRoomFanRunning ? atCfg.fan_room_supply.nominal_room_pressure_mbar : 0, 2),
+      fan_room_temp_c: roundN(this.fanRoomFanRunning ? tIn + atCfg.fan_room_supply.room_temp_offset_c : this.outsideTempC, 2),
+      main_intake_fan_running: this.mainIntakeFanRunning,
+      main_intake_fan_vfd_pct: roundN(this.mainIntakeFanRunning ? clip((100 * mainAirFlow) / atCfg.main_air_intake_fan.rated_flow_kgh, 0, 100) : 0, 1),
+      intake_rh_pct: roundN(this.profile.ambient.rh_pct, 1),
+      heat_recovery_pump_running: this.heatRecoveryPumpRunning,
+      heat_recovery_out_temp_c: roundN(c.tAfterHr, 2),
+      heat_recovery_duty_kw: roundN(c.qHrKw, 2),
+      main_steam_iso_open: this.mainSteamIsoOpen,
+      steam_valve_s1_pct: roundN(c.s1Pct, 1),
+      steam_valve_s2_pct: roundN(c.s2Pct, 1),
+      main_steam_duty_kw: roundN(c.qSteamMainKw, 2),
+      nozzle_protect_fan_running: this.nozzleProtectFanRunning,
+      nozzle_protect_fan_vfd_pct: roundN(this.nozzleProtectFanRunning ? atCfg.nozzle_protect_fan.nominal_vfd_pct : 0, 1),
+      nozzle_protect_damper_pct: roundN(this.nozzleProtectFanRunning ? atCfg.nozzle_protect_fan.nominal_damper_pct : 0, 1),
+      nozzle_protect_temp_c: roundN(this.nozzleProtectFanRunning ? tIn + atCfg.nozzle_protect_fan.temp_offset_c : this.outsideTempC, 2),
+    };
+
+    const tanks = {};
+    const transferPumps = {};
+    const hpex = {};
+    const duplexFilters = {};
+    const hpps = {};
+    const s1Ratio = ftCfg.hpp_pumps.stage1_pressure_ratio;
+
+    for (const idx of [1, 2]) {
+      const k = String(idx);
+      const tkCfg = idx === 1 ? ftCfg.balance_tanks.tank_1 : ftCfg.balance_tanks.tank_2;
+      const fpCfg = idx === 1 ? ftCfg.feed_transfer_pumps.fp_1 : ftCfg.feed_transfer_pumps.fp_2;
+      const hxCfg = idx === 1 ? ftCfg.hpex_preheaters.hpex_1 : ftCfg.hpex_preheaters.hpex_2;
+      const flCfg = idx === 1 ? ftCfg.duplex_strainers.flt_1 : ftCfg.duplex_strainers.flt_2;
+      const hpCfg = idx === 1 ? ftCfg.hpp_pumps.hpp_1 : ftCfg.hpp_pumps.hpp_2;
+
+      const isActTank = idx === this.activeTank && this.feedMedium === 'PRODUCT' && this.phase === 'PRODUCTION';
+      tanks[k] = {
+        tag: tkCfg.tag,
+        level_pct: roundN(this.tankLevels[idx], 2),
+        agitator_running: this.tankAgitators[idx],
+        agitator_vfd_pct: roundN(this.tankAgitators[idx] ? tkCfg.nominal_agitator_vfd_pct : 0, 1),
+        outlet_valve_open: isActTank,
+        cip_spray_active: false,
+        inflow_kgh: roundN(this.tankInflowsKgh[idx], 1),
+      };
+
+      const isActLine = idx === this.activeLine;
+      const fpRun = this.transferPumpRunning[idx];
+      const fpBar = fpRun ? this.transferPumpBar[idx] : 0;
+      transferPumps[k] = {
+        tag: fpCfg.tag,
+        running: fpRun,
+        vfd_pct: roundN(fpRun ? clip(25 + 0.015 * (isActLine ? feedFlow : 1500), 0, 100) : 0, 1),
+        discharge_bar: roundN(fpBar, 2),
+        flush_water_open: this.waterSupplyValveOpen && isActLine,
+      };
+
+      const hxRun = this.hpexRunning[idx];
+      hpex[k] = {
+        tag: hxCfg.tag,
+        running: hxRun,
+        hw_pump_running: hxRun,
+        steam_valve_pct: roundN(hxRun ? hxCfg.nominal_steam_pct : 0, 1),
+        water_pressure_bar: roundN(hxRun ? hxCfg.nominal_hw_pressure_bar : 0, 2),
+        outlet_temp_c: roundN(hxRun && isActLine ? this.pv.feed_temp_c : this.hpexTempC[idx], 2),
+      };
+
+      let fIn = 0;
+      let fDp = 0;
+      let fOut = 0;
+      let fFlow = 0;
+      let fDens = 998;
+      if (fpRun && isActLine) {
+        fIn = fpBar;
+        fDp = c.duplexDp;
+        fOut = Math.max(0, fIn - fDp);
+        fFlow = feedFlow;
+        fDens = c.feedDensity;
+      } else if (fpRun) {
+        fIn = fpBar;
+        fDp = 0.2;
+        fOut = Math.max(0, fIn - fDp);
+        fDens = c.feedDensity;
+      }
+      duplexFilters[k] = {
+        tag: flCfg.tag,
+        inlet_bar: roundN(fIn, 2),
+        outlet_bar: roundN(fOut, 2),
+        dp_bar: roundN(fDp, 2),
+        flow_kgh: roundN(fFlow, 1),
+        density_kg_m3: roundN(fDens, 2),
+      };
+
+      const disBar = this.hppRunning[idx] ? this.hppDischargeBar[idx] : 0;
+      hpps[k] = {
+        tag: hpCfg.tag,
+        running: this.hppRunning[idx],
+        vfd_pct: roundN(this.hppVfdPct[idx], 1),
+        lube_pump_running: this.hppLubeRunning[idx],
+        cool_pump_running: this.hppCoolRunning[idx],
+        lube_oil_bar: roundN(this.hppLubeBar[idx], 2),
+        stage1_bar: roundN(disBar * s1Ratio, 2),
+        stage2_bar: roundN(disBar, 2),
+        discharge_bar: roundN(disBar, 2),
+        manifold_temp_c: roundN(this.hppRunning[idx] ? this.pv.feed_temp_c + 1 : this.outsideTempC, 2),
+        run_hours: roundN(this.hppRunHours[idx], 2),
+        tripped: this.hppTrippedMap[idx],
+      };
+    }
+
+    this.feedTrainState = {
+      active_tank: this.activeTank,
+      active_line: this.activeLine,
+      active_hpp: this.activeHpp,
+      active_eva: this.activeEva,
+      water_supply_valve_open: this.waterSupplyValveOpen,
+      cip_active: this.cipActive,
+      feed_medium: this.feedMedium,
+      tanks,
+      transfer_pumps: transferPumps,
+      hpex,
+      duplex_filters: duplexFilters,
+      hpps,
+      nozzle_manifolds: {
+        1: { tag: 'NZ-L1', lances: [...this.lances[1]], open_count: this.lances[1].filter(Boolean).length, cip_return_open: false },
+        2: { tag: 'NZ-L2', lances: [...this.lances[2]], open_count: this.lances[2].filter(Boolean).length, cip_return_open: false },
+      },
+      auto_nozzle_mode: Boolean(this.setpoints.auto_nozzle_mode),
+    };
+
+    const sfbVfd = this.sfbFanRunning ? clip((100 * sfbAirFlow) / chCfg.sfb_fan_rated_flow_kgh, 0, 100) : 0;
+    const sfbStm = this.mainSteamIsoOpen && this.sfbFanRunning ? clip((44 * Math.max(0, sfbAirTemp - tIn)) / 73, 0, 100) : 0;
+    this.chamberSfbState = {
+      chamber_pressure_mbar: this.pv.chamber_pressure_mbar,
+      exhaust_temp_1_c: this.pv.exhaust_temp_1_c,
+      exhaust_temp_2_c: this.pv.exhaust_temp_2_c,
+      inspection_lamp_on: this.inspectionLampOn,
+      sfb_fan_running: this.sfbFanRunning,
+      sfb_fan_vfd_pct: roundN(sfbVfd, 1),
+      sfb_steam_valve_pct: roundN(sfbStm, 1),
+      sfb_bed_dp_mbar: this.pv.sfb_bed_dp_mbar,
+      sfb_lower_temp_c: this.pv.sfb_lower_temp_c,
+      sfb_upper_temp_c: this.pv.sfb_upper_temp_c,
+      sfb_temp_diff_c: this.pv.sfb_temp_diff_c,
+      sfb_rotary_valve_running: this.transportRunning,
+      sfb_discharge_gate_pct: roundN(this.transportRunning ? chCfg.sfb_nominal_discharge_opening_pct : 0, 1),
+    };
+
+    const [mV1, mV2, mV3] = this._splitVfbFlows(vfbFlow);
+    const zAb = vfbCfg.zone_ab;
+    const zC = vfbCfg.zone_c;
+    const zD = vfbCfg.zone_d;
+    this.vfbZonesState = {
+      vibrator_running: this.transportRunning,
+      vibrator_vfd_pct: roundN(this.transportRunning ? vfbCfg.nominal_vibrator_vfd_pct : 0, 1),
+      lecithin_dosing_enabled: this.lecithinEnabled && this.phase === 'PRODUCTION',
+      zone_ab: {
+        fan_running: this.vfbFansRunning,
+        fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zAb.nominal_fan_vfd_pct * (mV1 / zAb.nominal_flow_kgh), 0, 100) : 0, 1),
+        steam_valve_pct: roundN(this.vfbHeatEnabled ? clip((zAb.nominal_steam_pct ?? 48) * Math.max(0, this.pv.vfb_z1_temp_c - tIn) / 58, 0, 100) : 0, 1),
+        flow_kgh: roundN(mV1, 1),
+        temp_c: this.pv.vfb_z1_temp_c,
+        bed_dp_mbar: roundN(this.vfbFansRunning ? zAb.nominal_bed_dp_mbar * (mV1 / zAb.nominal_flow_kgh) ** 1.5 : 0, 2),
+        exit_moisture_pct: this.pv.vfb_z1_moisture_pct,
+      },
+      zone_c: {
+        fan_running: this.vfbFansRunning,
+        fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zC.nominal_fan_vfd_pct * (mV2 / zC.nominal_flow_kgh), 0, 100) : 0, 1),
+        steam_valve_pct: roundN(this.vfbHeatEnabled ? clip((zC.nominal_steam_pct ?? 35) * Math.max(0, this.pv.vfb_z2_temp_c - tIn) / 38, 0, 100) : 0, 1),
+        flow_kgh: roundN(mV2, 1),
+        temp_c: this.pv.vfb_z2_temp_c,
+        bed_dp_mbar: roundN(this.vfbFansRunning ? zC.nominal_bed_dp_mbar * (mV2 / zC.nominal_flow_kgh) ** 1.5 : 0, 2),
+        exit_moisture_pct: this.pv.vfb_z2_moisture_pct,
+      },
+      zone_d: {
+        fan_running: this.vfbFansRunning,
+        fan_vfd_pct: roundN(this.vfbFansRunning ? clip(zD.nominal_fan_vfd_pct * (mV3 / zD.nominal_flow_kgh), 0, 100) : 0, 1),
+        cw_valve_pct: roundN(this.vfbHeatEnabled ? clip((zD.nominal_cw_valve_pct ?? 42) * Math.max(0.2, (32 - this.pv.vfb_z3_temp_c) / 10), 0, 100) : 0, 1),
+        flow_kgh: roundN(mV3, 1),
+        temp_c: this.pv.vfb_z3_temp_c,
+        bed_dp_mbar: roundN(this.vfbFansRunning ? zD.nominal_bed_dp_mbar * (mV3 / zD.nominal_flow_kgh) ** 1.5 : 0, 2),
+        exit_moisture_pct: this.pv.powder_moisture_pct,
+      },
+      sifters: {
+        1: { tag: vfbCfg.sifters.sf_1.tag, running: this.sifter1Running },
+        2: { tag: vfbCfg.sifters.sf_2.tag, running: this.sifter2Running },
+      },
+    };
+
+    const mAirExh = mainAirFlow + sfbAirFlow;
+    const cyP = this.exhaustFanRunning ? recCfg.cyclones.primary_nominal_dp_mbar * (mAirExh / 42000) ** 2 : 0;
+    const cyV = this.vfbFansRunning ? recCfg.cyclones.vfb_nominal_dp_mbar * (vfbFlow / 11000) ** 2 : 0;
+    const fl = recCfg.fines_transport_lines;
+    this.recoveryTrainState = {
+      cyclones: [
+        { id: 1, tag: 'CY-1', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
+        { id: 2, tag: 'CY-2', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
+        { id: 3, tag: 'CY-3', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
+        { id: 4, tag: 'CY-4', role: 'PRIMARY', dp_mbar: roundN(cyP, 2), rotary_valve_running: this.transportRunning },
+        { id: 5, tag: 'CY-5', role: 'VFB', dp_mbar: roundN(cyV, 2), rotary_valve_running: this.transportRunning },
+      ],
+      rotary_valves: {
+        'RV-1': this.transportRunning,
+        'RV-2': this.transportRunning,
+        'RV-3': this.transportRunning,
+        'RV-4': this.transportRunning,
+        'RV-5': this.transportRunning,
+        'RV-6': this.transportRunning,
+      },
+      fines_lines: {
+        line_a: {
+          blower_tag: fl.line_a.blower_tag,
+          running: this.transportRunning,
+          vfd_pct: roundN(this.transportRunning ? fl.line_a.nominal_blower_vfd_pct : 0, 1),
+          heater_temp_c: roundN(this.transportRunning ? fl.line_a.nominal_heater_temp_c : this.outsideTempC, 1),
+          pressure_mbar: roundN(c.fPA, 2),
+          divert: this.finesDivert.line_a,
+          flow_kgh: roundN(c.mFinesRet * fl.line_a.solids_share, 2),
+        },
+        line_b: {
+          blower_tag: fl.line_b.blower_tag,
+          running: this.transportRunning,
+          vfd_pct: roundN(this.transportRunning ? fl.line_b.nominal_blower_vfd_pct : 0, 1),
+          heater_temp_c: roundN(this.transportRunning ? fl.line_b.nominal_heater_temp_c : this.outsideTempC, 1),
+          pressure_mbar: roundN(c.fPB, 2),
+          divert: this.finesDivert.line_b,
+          flow_kgh: roundN(c.mFinesRet * fl.line_b.solids_share, 2),
+        },
+        line_c: {
+          blower_tag: fl.line_c.blower_tag,
+          running: this.transportRunning,
+          vfd_pct: roundN(this.transportRunning ? fl.line_c.nominal_blower_vfd_pct : 0, 1),
+          heater_temp_c: roundN(this.transportRunning ? fl.line_c.nominal_heater_temp_c : this.outsideTempC, 1),
+          pressure_mbar: roundN(c.fPC, 2),
+          divert: this.finesDivert.line_c,
+          flow_kgh: roundN(c.mFinesRet * fl.line_c.solids_share, 2),
+        },
+      },
+      bag_filter: {
+        tag: recCfg.bag_filter.tag,
+        dp_mbar: this.pv.bagfilter_dp_mbar,
+        pulse_air_bar: this.pv.bagfilter_pulse_air_bar,
+        pulse_boost_active: Boolean(this.setpoints.bagfilter_pulse_boost),
+        bottom_heater_running: this.bfBottomHeaterRunning,
+        bottom_fan_running: this.bfBottomFanRunning,
+        bottom_temp_c: this.pv.bagfilter_bottom_temp_c,
+        outlet_temp_c: this.pv.bagfilter_outlet_temp_c,
+        outlet_rh_pct: this.pv.bagfilter_outlet_rh_pct,
+        rework_rotary_running: this.transportRunning,
+        rework_flow_kgh: roundN(c.mStackLoss, 2),
+      },
+      exhaust_fan: {
+        tag: recCfg.exhaust_stack.fan_tag,
+        running: this.exhaustFanRunning,
+        vfd_pct: roundN(this.exhaustFanVfdPct, 1),
+        stack_dampers_open: this.stackDampersOpen,
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Alarm Engine (All 18 V0.2 Alarms + ISA-18.2 State Shelving)
+  // -------------------------------------------------------------------------
+
+  _isTagActiveInPhase(tag) {
+    if (this.phase === 'PRODUCTION') return [true, true];
+    if (tag === 'active_tank_level_pct' || tag === 'bagfilter_pulse_air_bar') return [true, true];
+    if (tag === 'hpp_pressure_bar') return [true, false];
+    if (['chamber_pressure_mbar', 'bagfilter_dp_mbar', 'bagfilter_bottom_temp_c'].includes(tag)) {
+      const ok = ['AIR_RUNNING', 'HEATED_READY', 'TRANSPORT_RUNNING', 'WATER_RUN'].includes(this.phase);
+      return [ok, ok];
+    }
+    if (tag === 'duplex_filter_dp_bar' || tag === 'hpp_lube_oil_pressure_bar') {
+      const ok = this.phase === 'WATER_RUN';
+      return [ok, ok];
+    }
+    if (tag === 'main_air_temp_c') return [['HEATED_READY', 'TRANSPORT_RUNNING', 'WATER_RUN'].includes(this.phase), false];
+    return [false, false];
+  }
+
+  _evaluateAlarms() {
+    const simT = this.clock.sim_time_s;
+    for (const [tag, spec] of Object.entries(this.profile.alarms || {})) {
+      if (!(tag in this.pv)) continue;
+      const val = Number(this.pv[tag]);
+      const cur = this.activeAlarmsByTag[tag] || null;
+      const [evalHi, evalLo] = this._isTagActiveInPhase(tag);
+      let res = null;
+
+      if (evalHi || evalLo) {
+        if (tag === 'hpp_pressure_bar' && this.pv.hpp_tripped) {
+          res = ['TRIP', Number(spec.trip_bar ?? 320)];
+        } else {
+          const db = Math.max(0, Number(spec.deadband ?? 0));
+          const curSev = cur ? cur.severity : null;
+          if (evalHi) {
+            if (spec.hihi != null && (val >= spec.hihi || (curSev === 'HIHI' && val >= spec.hihi - db))) res = ['HIHI', Number(spec.hihi)];
+            else if (spec.hi != null && (val >= spec.hi || ((curSev === 'HI' || curSev === 'HIHI') && val >= spec.hi - db))) res = ['HI', Number(spec.hi)];
+          }
+          if (!res && evalLo) {
+            if (spec.lolo != null && (val <= spec.lolo || (curSev === 'LOLO' && val <= spec.lolo + db))) res = ['LOLO', Number(spec.lolo)];
+            else if (spec.lo != null && (val <= spec.lo || ((curSev === 'LO' || curSev === 'LOLO') && val <= spec.lo + db))) res = ['LO', Number(spec.lo)];
+          }
+        }
+      }
+
+      if (!res) {
+        if (cur) {
+          cur.active = false;
+          cur.cleared_sim_time_s = roundN(simT, 1);
+          cur.value = roundN(val, 2);
+          delete this.activeAlarmsByTag[tag];
+          this._logEvent(
+            'ALARM',
+            'ALARM_CLEARED',
+            `[CLEARED] ${cur.label_en} returned to normal (${val.toFixed(2)} ${cur.unit})`,
+            `[恢复] ${cur.label_zh} 恢复正常（${val.toFixed(2)} ${cur.unit}）`,
+            { alarm_id: cur.alarm_id, tag, value: roundN(val, 2) }
+          );
+        }
+      } else {
+        const [newSev, threshold] = res;
+        if (!cur || cur.severity !== newSev) {
+          let wasAcked = false;
+          if (cur) {
+            cur.active = false;
+            cur.cleared_sim_time_s = roundN(simT, 1);
+            wasAcked = cur.acknowledged && SEVERITY_RANK[newSev] < SEVERITY_RANK[cur.severity];
+          }
+          this.alarmCounter += 1;
+          const rec = {
+            alarm_id: `alm_${String(this.alarmCounter).padStart(4, '0')}`,
+            tag,
+            subsystem: TAG_TO_SUBSYSTEM[tag] || 'main_chamber',
+            label_en: spec.label_en,
+            label_zh: spec.label_zh,
+            severity: newSev,
+            value: roundN(val, 2),
+            threshold: roundN(threshold, 2),
+            unit: spec.unit || '',
+            active: true,
+            acknowledged: wasAcked,
+            raised_sim_time_s: roundN(simT, 1),
+            cleared_sim_time_s: null,
+            acked_sim_time_s: wasAcked ? roundN(simT, 1) : null,
+            wall_timestamp: utcNowIso(),
+          };
+          this.activeAlarmsByTag[tag] = rec;
+          this.alarmHistory.push(rec);
+          this._logEvent(
+            'ALARM',
+            `ALARM_${newSev}`,
+            `[${newSev}] ${rec.label_en} = ${val.toFixed(2)} ${rec.unit} (limit ${threshold.toFixed(2)})`,
+            `[${newSev}] ${rec.label_zh} = ${val.toFixed(2)} ${rec.unit}（限值 ${threshold.toFixed(2)}）`,
+            rec
+          );
+        } else {
+          cur.value = roundN(val, 2);
+        }
+      }
+    }
+
+    // Aggregate per-equipment alarm levels
+    for (const u of Object.values(this.equipmentUnits)) u.alarm_level = 'NORMAL';
+    for (const rec of Object.values(this.activeAlarmsByTag)) {
+      const u = this.equipmentUnits[rec.subsystem];
+      if (!u) continue;
+      if (['TRIP', 'HIHI', 'LOLO'].includes(rec.severity)) u.alarm_level = 'CRITICAL';
+      else if (u.alarm_level !== 'CRITICAL') u.alarm_level = 'WARNING';
+    }
+  }
+
+  _getAlarmSummary() {
+    const active = Object.values(this.activeAlarmsByTag).sort(
+      (a, b) => (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0) || b.raised_sim_time_s - a.raised_sim_time_s
+    );
+    const unacked = active.filter((r) => !r.acknowledged).length;
+    let highest = 'NORMAL';
+    let bestRank = 0;
+    for (const r of active) {
+      const rk = SEVERITY_RANK[r.severity] || 0;
+      if (rk > bestRank) {
+        bestRank = rk;
+        highest = r.severity;
+      }
+    }
+    return { active: active.map((r) => ({ ...r })), unacknowledged_count: unacked, highest_severity: highest };
+  }
+
+  acknowledgeAlarms(alarmId = null, ackAll = false) {
+    let count = 0;
+    for (const rec of Object.values(this.activeAlarmsByTag)) {
+      if (ackAll || (alarmId && rec.alarm_id === alarmId)) {
+        if (!rec.acknowledged) {
+          rec.acknowledged = true;
+          rec.acked_sim_time_s = roundN(this.clock.sim_time_s, 1);
+          count += 1;
+          this._logEvent(
+            'OPERATOR',
+            'ALARM_ACK',
+            `Acknowledged alarm ${rec.alarm_id} (${rec.label_en} ${rec.severity})`,
+            `已确认报警 ${rec.alarm_id}（${rec.label_zh} ${rec.severity}）`,
+            { alarm_id: rec.alarm_id, tag: rec.tag }
+          );
+        }
+      }
+    }
+    return { acknowledged: count, alarms: this._getAlarmSummary() };
+  }
+
+  // -------------------------------------------------------------------------
+  // Event Logger & Trend Recorder
+  // -------------------------------------------------------------------------
+
+  _logEvent(category, code, messageEn, messageZh, details = {}) {
+    this.eventCounter += 1;
+    this.events.push({
+      event_id: `evt_${String(this.eventCounter).padStart(4, '0')}`,
+      sim_time_s: roundN(this.clock.sim_time_s, 1),
+      wall_timestamp: utcNowIso(),
+      category,
+      code,
+      message_en: messageEn,
+      message_zh: messageZh,
+      details: deepClone(details),
+    });
+    if (this.events.length > 2000) this.events.shift();
+  }
+
+  _recordTrendPoint() {
+    const pt = {
+      sim_time_s: roundN(this.clock.sim_time_s, 1),
+      exhaust_temp_c: this.pv.exhaust_temp_c,
+      exhaust_temp_sp_c: this.setpoints.exhaust_temp_sp_c,
+      exhaust_rh_pct: this.pv.exhaust_rh_pct,
+      powder_moisture_pct: this.pv.powder_moisture_pct,
+      chamber_exit_moisture_pct: this.pv.chamber_exit_moisture_pct,
+      sfb_exit_moisture_pct: this.pv.sfb_exit_moisture_pct,
+      powder_outlet_temp_c: this.pv.powder_outlet_temp_c,
+      hpp_pressure_bar: this.pv.hpp_pressure_bar,
+      atomization_index: this.pv.atomization_index,
+      feed_flow_kgh: this.pv.feed_flow_kgh,
+      feed_ts_pct: this.pv.feed_ts_pct,
+      main_air_temp_c: this.pv.main_air_temp_c,
+      sfb_air_temp_c: this.pv.sfb_air_temp_c,
+      vfb_air_flow_total_kgh: this.pv.vfb_air_flow_total_kgh,
+      chamber_pressure_mbar: this.pv.chamber_pressure_mbar,
+      bagfilter_dp_mbar: this.pv.bagfilter_dp_mbar,
+      bagfilter_pulse_air_bar: this.pv.bagfilter_pulse_air_bar,
+      active_tank_level_pct: this.pv.active_tank_level_pct,
+      hpp_lube_oil_pressure_bar: this.pv.hpp_lube_oil_pressure_bar,
+      sfb_temp_diff_c: this.pv.sfb_temp_diff_c,
+      feed_density_kg_m3: this.pv.feed_density_kg_m3,
+      powder_production_kgh: this.quality.powder_production_kgh,
+      product_status: this.quality.product_status,
+    };
+    if (this.trends.length && Math.abs(this.trends[this.trends.length - 1].sim_time_s - pt.sim_time_s) < 1e-6) {
+      this.trends[this.trends.length - 1] = pt;
+    } else {
+      this.trends.push(pt);
+      if (this.trends.length > 3600) this.trends.shift();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Recovery Tracking & 100-Point Assessment Engine
+  // -------------------------------------------------------------------------
+
+  _faultOnsetS() {
+    const faults = this.scenarios[this.currentScenarioId]?.faults || [];
+    if (!faults.length) return 0;
+    return Math.min(...faults.map((f) => Number(f.trigger_time_s ?? 0)));
+  }
+
+  _updateRecovery(simT, dt) {
+    const sc = this.scenarios[this.currentScenarioId];
+    if (!sc?.is_training_case) return;
+    const vars = sc.recovery_targets?.variables || {};
+    const keys = Object.keys(vars);
+    if (!keys.length) return;
+
+    let allOk = true;
+    const okMap = {};
+    for (const k of keys) {
+      const b = vars[k];
+      const v = this.pv[k];
+      const ok = v != null && Number(v) >= Number(b.min) && Number(v) <= Number(b.max);
+      okMap[k] = ok;
+      if (!ok) allOk = false;
+    }
+
+    const faults = sc.faults || [];
+    if (faults.length) {
+      const earliest = Math.min(...faults.map((f) => Number(f.trigger_time_s ?? 0)));
+      const fullFault = Math.max(...faults.map((f) => Number(f.trigger_time_s ?? 0) + Number(f.ramp_duration_s ?? 0)));
+      if (simT >= earliest && !allOk) this.excursionObserved = true;
+      if (simT < fullFault) return;
+      if (!(this.firstValidActionS != null || this.excursionObserved)) return;
+    }
+
+    for (const k of keys) {
+      if (okMap[k]) {
+        this.perVarHoldS[k] = (this.perVarHoldS[k] || 0) + dt;
+        this.perVarMaxHoldS[k] = Math.max(this.perVarMaxHoldS[k] || 0, this.perVarHoldS[k]);
+      } else {
+        this.perVarHoldS[k] = 0;
+      }
+    }
+
+    if (allOk) {
+      this.recoveryHoldProgressS += dt;
+      this.maxRecoveryHoldS = Math.max(this.maxRecoveryHoldS, this.recoveryHoldProgressS);
+    } else {
+      this.recoveryHoldProgressS = 0;
+    }
+
+    const holdTarget = Number(sc.recovery_targets?.hold_duration_s ?? 45);
+    if (!this.recovered && this.recoveryHoldProgressS >= holdTarget) {
+      this.recovered = true;
+      this.recoveredAtSimTimeS = simT;
+      this._logEvent(
+        'SCENARIO',
+        'RECOVERY_ACHIEVED',
+        `Target parameters held continuously in spec for ${holdTarget} s!`,
+        `关键工艺参数已连续稳定在合格带内达到 ${holdTarget} 秒！`,
+        { sim_time_s: simT }
+      );
+    }
+  }
+
+  _noteValidSequenceInitiated(seq) {
+    const sc = this.scenarios[this.currentScenarioId];
+    if (!sc?.is_training_case) return;
+    const primParams = new Set((sc.expected_actions?.primary_strategies || []).map((p) => p.param));
+    const relevant =
+      ((seq === 'FEED_SHIFT_INITIAL' || seq === 'FEED_SHIFT_ON') && primParams.has('active_tank')) ||
+      (seq === 'SWAP_HPP' && primParams.has('active_hpp'));
+    if (relevant && this.clock.sim_time_s >= this._faultOnsetS() && this.firstValidActionS == null) {
+      this.firstValidActionS = this.clock.sim_time_s;
+    }
+  }
+
+  _checkActionRule(rule, oldVal, newVal) {
+    const param = rule.param;
+    if ('expected_value' in rule) {
+      const v = param === 'control_mode' ? this.controlMode : newVal;
+      const ok = v === rule.expected_value;
+      return [ok, ok];
+    }
+    if ('expected_values' in rule) {
+      const v = param === 'control_mode' ? this.controlMode : newVal;
+      const ok = rule.expected_values.includes(v);
+      return [ok, ok];
+    }
+    const dir = rule.direction;
+    const minDelta = Number(rule.min_delta ?? 0);
+    const maxSafe = rule.max_safe_delta;
+    const baseVal = Number(this.baselineSetpoints[param] ?? oldVal);
+    const curVal = Number(this.setpoints[param] ?? newVal);
+    const netDelta = curVal - baseVal;
+    const stepDelta = Number(newVal) - Number(oldVal);
+    let movingRight = false;
+    let mag = 0;
+    if (dir === 'decrease') {
+      movingRight = stepDelta < -1e-6 || netDelta <= -minDelta;
+      mag = -netDelta;
+    } else if (dir === 'increase') {
+      movingRight = stepDelta > 1e-6 || netDelta >= minDelta;
+      mag = netDelta;
+    } else return [false, false];
+
+    let matched = mag >= minDelta - 1e-6;
+    if (matched && maxSafe != null) matched = mag <= Number(maxSafe) + 1e-6;
+    return [matched, movingRight];
+  }
+
+  _recordOperatorAction(param, oldVal, newVal) {
+    this.totalControlChanges += 1;
+    const sc = this.scenarios[this.currentScenarioId];
+    if (!sc?.is_training_case) return;
+    const faultOnset = this._faultOnsetS();
+    const simT = this.clock.sim_time_s;
+
+    for (const strat of sc.expected_actions?.primary_strategies || []) {
+      let matched = false;
+      let movingRight = false;
+      if (strat.param === 'bagfilter_pulse_boost' && param === 'bagfilter_pulse_air_sp_bar') {
+        if (Number(newVal) >= 4.8) [matched, movingRight] = [true, true];
+        else continue;
+      } else if (strat.param !== param) continue;
+      else [matched, movingRight] = this._checkActionRule(strat, oldVal, newVal);
+
+      if (movingRight && simT >= faultOnset && this.firstValidActionS == null) this.firstValidActionS = simT;
+      if (matched && !this.fulfilledPrimaries[strat.id]) {
+        this.fulfilledPrimaries[strat.id] = {
+          id: strat.id,
+          param: strat.param,
+          points: Number(strat.points ?? 20),
+          sim_time_s: roundN(simT, 1),
+          description_en: strat.description_en || '',
+          description_zh: strat.description_zh || '',
+        };
+      }
+    }
+
+    for (const sec of sc.expected_actions?.secondary_actions || []) {
+      if (sec.param !== param) continue;
+      const [matched, movingRight] = this._checkActionRule(sec, oldVal, newVal);
+      if (movingRight && simT >= faultOnset && this.firstValidActionS == null) this.firstValidActionS = simT;
+      if (matched) {
+        this.fulfilledSecondaries[sec.id] = {
+          id: sec.id,
+          param,
+          points: Number(sec.points ?? 5),
+          sim_time_s: roundN(simT, 1),
+          description_en: sec.description_en || '',
+          description_zh: sec.description_zh || '',
+        };
+      }
+    }
+
+    for (const trap of sc.wrong_actions || []) {
+      if (trap.param !== param) continue;
+      let hit = false;
+      if ('forbidden_values' in trap) hit = trap.forbidden_values.includes(newVal);
+      else {
+        const thresh = Number(trap.threshold_delta ?? 0);
+        const baseVal = Number(this.baselineSetpoints[param] ?? newVal);
+        const curVal = Number(this.setpoints[param] ?? newVal);
+        const net = curVal - baseVal;
+        if (trap.direction === 'increase') hit = net >= thresh - 1e-6;
+        else if (trap.direction === 'decrease') hit = -net >= thresh - 1e-6;
+      }
+      if (hit && !this.triggeredWrongActions[trap.id]) {
+        this.triggeredWrongActions[trap.id] = {
+          id: trap.id,
+          param,
+          sim_time_s: roundN(simT, 1),
+          penalty_points: Number(trap.penalty_points ?? 10),
+          description_en: trap.description_en || '',
+          description_zh: trap.description_zh || '',
+          value: newVal,
+        };
+      }
+    }
+  }
+
+  _updateAssessmentStep(simT, dt) {
+    const sc = this.scenarios[this.currentScenarioId];
+    if (!sc?.is_training_case) return;
+    if (this.pv.hpp_tripped) this.hppTripOccurred = true;
+    if (this.tankRunDryTriggered) this.tankRunDryOccurred = true;
+    if (this.hppLubeTripped) this.hppLubeTripOccurred = true;
+
+    const faultOnset = this._faultOnsetS();
+    const pen = this.rules.dimensions?.production_stability?.scoring?.penalties || {};
+    const hihiGrace = Number(pen.hihi_lolo_grace_s ?? 30);
+
+    if (simT >= faultOnset && this.quality.product_status === 'OFF_SPEC_REWORK') {
+      this.offSpecAfterFaultS += dt;
+    }
+    if (simT >= faultOnset + hihiGrace) {
+      const hasCrit = Object.values(this.activeAlarmsByTag).some((r) => ['TRIP', 'HIHI', 'LOLO'].includes(r.severity));
+      if (hasCrit) this.hihiLoloAfterGraceS += dt;
+      if (Number(this.pv.exhaust_temp_c) < 75) this.wallBuildupAfterGraceS += dt;
+      if (Number(this.pv.chamber_pressure_mbar) > 0) this.positiveChamberPressureS += dt;
+    }
+  }
+
+  submitDiagnosis(diagnosisId) {
+    const item = this.diagnosisCatalog.find((d) => d.id === diagnosisId);
+    if (!item) throw new Error(`Unknown diagnosis_id '${diagnosisId}'`);
+
+    this.diagnosisAttempts += 1;
+    this.diagnosisSubmitted = true;
+    this.lastDiagnosisId = diagnosisId;
+
+    const sc = this.scenarios[this.currentScenarioId];
+    const diagCfg = sc?.diagnosis || {};
+    const isCorrect = diagCfg.correct_root_cause != null && diagnosisId === diagCfg.correct_root_cause;
+    const isSameSub = diagCfg.related_subsystem != null && item.subsystem === diagCfg.related_subsystem;
+
+    this.diagnosisHistory.push({
+      attempt: this.diagnosisAttempts,
+      sim_time_s: roundN(this.clock.sim_time_s, 1),
+      diagnosis_id: diagnosisId,
+      subsystem: item.subsystem,
+      is_correct: isCorrect,
+      is_same_subsystem: isSameSub,
+    });
+
+    this._logEvent(
+      'OPERATOR',
+      'DIAGNOSIS_SUBMITTED',
+      `Submitted root-cause diagnosis: ${item.label_en}`,
+      `提交异常根因诊断：${item.label_zh}`,
+      { diagnosis_id: diagnosisId, attempts: this.diagnosisAttempts }
+    );
+
+    return {
+      accepted: true,
+      attempts: this.diagnosisAttempts,
+      submitted_id: diagnosisId,
+      message_en: `Diagnosis recorded (attempt #${this.diagnosisAttempts}): ${item.label_en}.`,
+      message_zh: `已提交根因诊断（第 ${this.diagnosisAttempts} 次）：${item.label_zh}。`,
+    };
+  }
+
+  finishTraining(reason = 'MANUAL_SUBMIT') {
+    this.clock.running = false;
+    if (this.isExamActive) {
+      this.examStatus = 'COMPLETED';
+      this.isExamActive = false;
+    }
+    const sc = this.scenarios[this.currentScenarioId];
+    const dimsCfg = this.rules.dimensions;
+
+    const d1 = this._scoreAnomalyId(dimsCfg.anomaly_identification, sc);
+    const d2 = this._scoreActionSelection(dimsCfg.action_selection, sc);
+    const d3 = this._scoreParamRecovery(dimsCfg.parameter_recovery, sc);
+    const d4 = this._scoreResponseTime(dimsCfg.response_time, sc);
+    const d5 = this._scoreProdStability(dimsCfg.production_stability);
+
+    const totalScore = roundN(d1.score + d2.score + d3.score + d4.score + d5.score, 1);
+    const maxScore = Number(this.rules.rubric_meta?.total_points ?? 100);
+    const scale = [...(this.rules.grading_scale || [])].sort((a, b) => b.min_score - a.min_score);
+    const gradeInfo = scale.find((g) => totalScore >= g.min_score) || { grade: 'F', label_en: 'Unsatisfactory', label_zh: '不合格' };
+
+    const dimensions = {
+      anomaly_identification: d1,
+      action_selection: d2,
+      parameter_recovery: d3,
+      response_time: d4,
+      production_stability: d5,
+    };
+    const recommendations = this._buildRecommendations(dimensions, sc);
+
+    const faultOnset = this._faultOnsetS();
+    const reactionTime = this.firstValidActionS != null ? roundN(Math.max(0, this.firstValidActionS - faultOnset), 1) : null;
+    const recoveryTime = this.recovered && this.recoveredAtSimTimeS != null ? roundN(Math.max(0, this.recoveredAtSimTimeS - faultOnset), 1) : null;
+
+    this.reportCounter += 1;
+    const dTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const reportId = `rpt_${dTag}_${String(this.reportCounter).padStart(3, '0')}`;
+
+    const report = {
+      report_id: reportId,
+      training_only: true,
+      generated_at: utcNowIso(),
+      operator_name: this.operatorName,
+      scenario_id: sc.id,
+      scenario_code: sc.code || sc.id,
+      scenario_title_en: sc.title_en || sc.id,
+      scenario_title_zh: sc.title_zh || sc.id,
+      total_score: totalScore,
+      max_score: maxScore,
+      grade: gradeInfo.grade,
+      grade_label_en: gradeInfo.label_en,
+      grade_label_zh: gradeInfo.label_zh,
+      dimensions,
+      metrics: {
+        exam_duration_s: roundN(this.clock.sim_time_s, 1),
+        fault_onset_s: roundN(faultOnset, 1),
+        first_valid_action_s: this.firstValidActionS != null ? roundN(this.firstValidActionS, 1) : null,
+        reaction_time_s: reactionTime,
+        recovery_time_s: recoveryTime,
+        recovered: this.recovered,
+        correct_root_cause: sc.diagnosis?.correct_root_cause || null,
+        submitted_diagnosis: this.lastDiagnosisId,
+        diagnosis_attempts: this.diagnosisAttempts,
+        hpp_trip_occurred: this.hppTripOccurred,
+        tank_run_dry_occurred: this.tankRunDryOccurred,
+        hpp_lube_trip_occurred: this.hppLubeTripOccurred,
+        positive_chamber_pressure_s: roundN(this.positiveChamberPressureS, 1),
+        total_control_changes: this.totalControlChanges,
+      },
+      wrong_actions: Object.values(this.triggeredWrongActions),
+      action_timeline: deepClone(this.events),
+      trend_summary: this.trends.slice(-20),
+      recommendations,
+    };
+
+    this.reports[reportId] = report;
+    this.reportOrder.push(reportId);
+    this.latestReportId = reportId;
+    this._logEvent(
+      'SCENARIO',
+      'EXAM_FINISHED',
+      `Assessment completed (${reason}): ${report.total_score}/${report.max_score} (Grade ${report.grade})`,
+      `培训考核完成（${reason}）：总分 ${report.total_score}/${report.max_score}（等级 ${report.grade}）`,
+      { report_id: reportId, total_score: report.total_score, grade: report.grade }
+    );
+    return deepClone(report);
+  }
+
+  _dimEntry(score, maxPts, cfg, detailEn, detailZh) {
+    return {
+      score: roundN(score, 1),
+      max: roundN(maxPts, 1),
+      label_en: cfg.label_en || '',
+      label_zh: cfg.label_zh || '',
+      detail_en: detailEn,
+      detail_zh: detailZh,
+    };
+  }
+
+  _scoreAnomalyId(cfg, sc) {
+    const maxPts = Number(cfg.max_points);
+    const s = cfg.scoring;
+    if (!sc.is_training_case) return this._dimEntry(maxPts, maxPts, cfg, 'Sandbox mode.', '自由探索模式。');
+    let score = Number(s.incorrect_or_missing);
+    let en = 'No root-cause diagnosis submitted.';
+    let zh = '未提交异常根因诊断。';
+    const firstOk = this.diagnosisHistory.find((h) => h.is_correct);
+    if (firstOk) {
+      if (firstOk.attempt === 1) {
+        score = Number(s.correct_first_attempt);
+        en = `Correct root cause identified on first attempt (${firstOk.diagnosis_id}).`;
+        zh = `首次提交即准确识别故障根因（${firstOk.diagnosis_id}）。`;
+      } else if (firstOk.attempt === 2) {
+        score = Number(s.correct_second_attempt);
+        en = `Correct root cause on attempt #2 (${firstOk.diagnosis_id}).`;
+        zh = `第 2 次尝试准确识别故障根因（${firstOk.diagnosis_id}）。`;
+      } else {
+        score = Number(s.correct_later_attempt);
+        en = `Correct root cause on attempt #${firstOk.attempt}.`;
+        zh = `第 ${firstOk.attempt} 次尝试识别故障根因。`;
+      }
+    } else if (this.diagnosisHistory.some((h) => h.is_same_subsystem)) {
+      score = Number(s.same_subsystem_partial);
+      en = 'Related subsystem identified, exact cause differed.';
+      zh = '定位到了相关子系统，具体根因略有偏差。';
+    }
+    return this._dimEntry(Math.min(maxPts, score), maxPts, cfg, en, zh);
+  }
+
+  _scoreActionSelection(cfg, sc) {
+    const maxPts = Number(cfg.max_points);
+    const s = cfg.scoring;
+    if (!sc.is_training_case) return this._dimEntry(maxPts, maxPts, cfg, 'Sandbox mode.', '自由探索模式。');
+    const useSum = (s.allow_primary_strategy_sum_override !== false && sc.expected_actions?.primary_logic === 'sum') || !s.allow_primary_strategy_or_logic;
+    let primPts = 0;
+    const counted = new Set();
+    const primList = Object.values(this.fulfilledPrimaries);
+    if (primList.length) {
+      if (useSum) {
+        primPts = Math.min(maxPts, primList.reduce((acc, x) => acc + x.points, 0));
+        primList.forEach((x) => counted.add(x.param));
+      } else {
+        const best = primList.reduce((a, b) => (b.points > a.points ? b : a), primList[0]);
+        primPts = best.points;
+        counted.add(best.param);
+      }
+    }
+    let secRaw = 0;
+    for (const sec of Object.values(this.fulfilledSecondaries)) {
+      if (!counted.has(sec.param)) secRaw += sec.points;
+    }
+    const secPts = Math.min(Number(s.max_secondary_bonus ?? 5), secRaw);
+    const pen = Math.min(
+      Number(s.wrong_action_penalty_cap ?? 20),
+      Object.values(this.triggeredWrongActions).reduce((a, w) => a + w.penalty_points, 0)
+    );
+    const score = clip(primPts + secPts - pen, Number(s.min_dimension_score ?? 0), maxPts);
+    return this._dimEntry(
+      score,
+      maxPts,
+      cfg,
+      `Primary: +${primPts.toFixed(1)}; Secondary: +${secPts.toFixed(1)}${pen > 0 ? `; Penalties: -${pen.toFixed(1)}` : ''}`,
+      `核心动作 +${primPts.toFixed(1)}；辅助微调 +${secPts.toFixed(1)}${pen > 0 ? `；误操作扣分 -${pen.toFixed(1)}` : ''}`
+    );
+  }
+
+  _scoreParamRecovery(cfg, sc) {
+    const maxPts = Number(cfg.max_points);
+    const s = cfg.scoring;
+    const targets = sc.recovery_targets?.variables || {};
+    const keys = Object.keys(targets);
+    if (!sc.is_training_case || !keys.length) return this._dimEntry(maxPts, maxPts, cfg, 'Sandbox mode.', '自由探索模式。');
+    const holdTarget = Math.max(1, Number(sc.recovery_targets?.hold_duration_s ?? 45));
+    let holdFrac = 1.0;
+    if (!this.recovered) {
+      const simFrac = Math.min(1, this.maxRecoveryHoldS / holdTarget);
+      const avgVar = keys.reduce((a, k) => a + Math.min(1, (this.perVarMaxHoldS[k] || 0) / holdTarget), 0) / keys.length;
+      holdFrac = 0.55 * simFrac + 0.45 * avgVar;
+    }
+    let inBandCount = 0;
+    const fScores = keys.map((k) => {
+      const lo = Number(targets[k].min);
+      const hi = Number(targets[k].max);
+      const val = Number(this.pv[k] ?? 0);
+      const margin = Number(s.near_band_partial_margin_ratio ?? 0.25) * Math.max(1e-6, hi - lo);
+      if (val >= lo && val <= hi) {
+        inBandCount += 1;
+        return 1.0;
+      }
+      if (val >= lo - margin && val <= hi + margin) return Number(s.near_band_partial_credit ?? 0.4);
+      return 0.0;
+    });
+    const finalFrac = fScores.reduce((a, b) => a + b, 0) / keys.length;
+    const score = maxPts * (Number(s.full_recovery_and_hold_weight ?? 0.7) * holdFrac + Number(s.final_in_band_weight ?? 0.3) * finalFrac);
+    return this._dimEntry(
+      score,
+      maxPts,
+      cfg,
+      `Recovered: ${this.recovered ? 'YES' : 'NO'} (hold ${this.maxRecoveryHoldS.toFixed(0)}/${holdTarget}s); In-band: ${inBandCount}/${keys.length}`,
+      `稳态达标：${this.recovered ? '已达标' : '未达标'}（持续 ${this.maxRecoveryHoldS.toFixed(0)}/${holdTarget}秒）；合格项：${inBandCount}/${keys.length}`
+    );
+  }
+
+  _scoreResponseTime(cfg, sc) {
+    const maxPts = Number(cfg.max_points);
+    const s = cfg.scoring;
+    const bm = sc.time_benchmarks_s;
+    if (!sc.is_training_case || !bm) return this._dimEntry(maxPts, maxPts, cfg, 'Sandbox mode.', '自由探索模式。');
+    const faultOnset = this._faultOnsetS();
+    const tExc = Number(bm.excellent_action_s ?? 30);
+    const tGood = Number(bm.good_action_s ?? 60);
+    const tAcc = Number(bm.acceptable_action_s ?? 120);
+    const tRecT = Number(bm.target_recovery_s ?? 180);
+
+    let actRatio = 0;
+    let actStr = 'N/A';
+    if (this.firstValidActionS != null) {
+      const dtAct = Math.max(0, this.firstValidActionS - faultOnset);
+      actStr = `${dtAct.toFixed(1)}s`;
+      const fc = s.first_action_curve || {};
+      const rE = Number(fc.excellent_ratio ?? 1);
+      const rG = Number(fc.good_ratio ?? 0.75);
+      const rA = Number(fc.acceptable_ratio ?? 0.4);
+      const rF = Number(fc.late_floor_ratio ?? 0.1);
+      if (dtAct <= tExc) actRatio = rE;
+      else if (dtAct <= tGood) actRatio = lerp(dtAct, tExc, tGood, rE, rG);
+      else if (dtAct <= tAcc) actRatio = lerp(dtAct, tGood, tAcc, rG, rA);
+      else if (dtAct <= 2 * tAcc) actRatio = lerp(dtAct, tAcc, 2 * tAcc, rA, rF);
+      else actRatio = rF;
+    }
+
+    let recRatio = 0;
+    let recStr = 'Unrecovered';
+    if (this.recovered && this.recoveredAtSimTimeS != null) {
+      const dtRec = Math.max(0, this.recoveredAtSimTimeS - faultOnset);
+      recStr = `${dtRec.toFixed(1)}s`;
+      const rc = s.full_recovery_curve || {};
+      const rT = Number(rc.within_target_ratio ?? 1);
+      const r15 = Number(rc.within_1_5x_target_ratio ?? 0.55);
+      if (dtRec <= tRecT) recRatio = rT;
+      else if (dtRec <= 1.5 * tRecT) recRatio = lerp(dtRec, tRecT, 1.5 * tRecT, rT, r15);
+      else recRatio = lerp(dtRec, 1.5 * tRecT, 2.5 * tRecT, r15, 0.15);
+    }
+
+    const score = maxPts * (Number(s.first_action_weight ?? 0.6) * actRatio + Number(s.full_recovery_weight ?? 0.4) * recRatio);
+    return this._dimEntry(score, maxPts, cfg, `First action: ${actStr}; Recovery: ${recStr}`, `首次有效干预：${actStr}；完全恢复：${recStr}`);
+  }
+
+  _scoreProdStability(cfg) {
+    const maxPts = Number(cfg.max_points);
+    const s = cfg.scoring;
+    const pen = s.penalties || {};
+    let ded = 0;
+    const en = [];
+    const zh = [];
+    if (this.hihiLoloAfterGraceS > 0) {
+      const p = (this.hihiLoloAfterGraceS / 10) * Number(pen.hihi_lolo_alarm_per_10s ?? 1);
+      ded += p;
+      en.push(`HIHI/LOLO ${this.hihiLoloAfterGraceS.toFixed(0)}s (-${p.toFixed(1)})`);
+      zh.push(`严重报警持续 ${this.hihiLoloAfterGraceS.toFixed(0)}秒 (-${p.toFixed(1)})`);
+    }
+    const excOff = Math.max(0, this.offSpecAfterFaultS - Number(pen.off_spec_grace_s ?? 45));
+    if (excOff > 0) {
+      const p = (excOff / 15) * Number(pen.off_spec_rework_per_15s ?? 0.8);
+      ded += p;
+      en.push(`Off-spec ${excOff.toFixed(0)}s (-${p.toFixed(1)})`);
+      zh.push(`不合格返工 ${excOff.toFixed(0)}秒 (-${p.toFixed(1)})`);
+    }
+    if (this.totalControlChanges > Number(pen.excessive_control_changes_threshold ?? 14)) {
+      const p = Number(pen.excessive_control_change_penalty ?? 2.5);
+      ded += p;
+      en.push(`Excessive changes (-${p.toFixed(1)})`);
+      zh.push(`频繁调节 (-${p.toFixed(1)})`);
+    }
+    if (this.hppTripOccurred && !this.hppLubeTripOccurred) {
+      const p = Number(pen.hpp_safety_trip_penalty ?? 10);
+      ded += p;
+      en.push(`HPP trip (-${p.toFixed(1)})`);
+      zh.push(`高压泵跳车 (-${p.toFixed(1)})`);
+    }
+    if (this.wallBuildupAfterGraceS > 30) {
+      const p = Number(pen.wall_buildup_sustained_penalty ?? 4);
+      ded += p;
+      en.push(`Chamber wetting (-${p.toFixed(1)})`);
+      zh.push(`粘壁风险 (-${p.toFixed(1)})`);
+    }
+    if (this.positiveChamberPressureS > 25) {
+      const p = Number(pen.positive_chamber_pressure_penalty ?? 4.5);
+      ded += p;
+      en.push(`Positive chamber P (-${p.toFixed(1)})`);
+      zh.push(`主塔正压 (-${p.toFixed(1)})`);
+    }
+    if (this.tankRunDryOccurred) {
+      const p = Number(pen.tank_run_dry_trip_penalty ?? 8);
+      ded += p;
+      en.push(`Tank run-dry trip (-${p.toFixed(1)})`);
+      zh.push(`平衡罐抽空停料 (-${p.toFixed(1)})`);
+    }
+    if (this.hppLubeTripOccurred) {
+      const p = Number(pen.hpp_lube_trip_penalty ?? 8);
+      ded += p;
+      en.push(`HPP lube trip (-${p.toFixed(1)})`);
+      zh.push(`高压泵低油压跳车 (-${p.toFixed(1)})`);
+    }
+    const score = clip(Number(s.base_points ?? maxPts) - ded, Number(s.min_dimension_score ?? 0), maxPts);
+    return this._dimEntry(score, maxPts, cfg, en.length ? en.join('; ') : 'Smooth, safe stabilization.', zh.length ? zh.join('；') : '操作平稳安全，无扣分。');
+  }
+
+  _buildRecommendations(dims, sc) {
+    const tpls = this.rules.coaching_templates || {};
+    const recs = [];
+    if (this.hppTripOccurred && tpls.hpp_trip_triggered) recs.push({ en: tpls.hpp_trip_triggered.en, zh: tpls.hpp_trip_triggered.zh });
+    if (this.positiveChamberPressureS > 25 && tpls.bagfilter_positive_pressure) recs.push({ en: tpls.bagfilter_positive_pressure.en, zh: tpls.bagfilter_positive_pressure.zh });
+    if ((this.tankRunDryOccurred || this.hppLubeTripOccurred) && tpls.online_changeover_coaching) recs.push({ en: tpls.online_changeover_coaching.en, zh: tpls.online_changeover_coaching.zh });
+    const map = {
+      anomaly_identification: 'low_anomaly_identification',
+      action_selection: 'low_action_selection',
+      parameter_recovery: 'low_parameter_recovery',
+      response_time: 'low_response_time',
+      production_stability: 'low_production_stability',
+    };
+    for (const [dk, tk] of Object.entries(map)) {
+      const tpl = tpls[tk];
+      if (!tpl) continue;
+      const d = dims[dk];
+      if (d.score / Math.max(1e-6, d.max) < Number(tpl.threshold_ratio ?? 0.65)) recs.push({ en: tpl.en, zh: tpl.zh });
+    }
+    for (const w of Object.values(this.triggeredWrongActions)) {
+      recs.push({ en: `Avoid trap: ${w.description_en}`, zh: `避免误操作：${w.description_zh}` });
+    }
+    if (!recs.length) {
+      recs.push({
+        en: `Strong execution on ${sc.title_en || ''}. Maintain disciplined trend monitoring.`,
+        zh: `在「${sc.title_zh || ''}」中表现优秀，请继续保持规范的监盘与平稳调节习惯。`,
+      });
+    }
+    return recs;
+  }
+
+  // -------------------------------------------------------------------------
+  // Public Control Mutations
+  // -------------------------------------------------------------------------
+
+  handleClockAction(action, opts = {}) {
+    if (action === 'play') {
+      this.clock.running = true;
+      this._logEvent('SYSTEM', 'CLOCK_PLAY', `Simulation resumed at ${this.clock.speed}x.`, `仿真恢复运行（${this.clock.speed}x）。`);
+    } else if (action === 'pause') {
+      this.clock.running = false;
+      this._logEvent('SYSTEM', 'CLOCK_PAUSE', 'Simulation paused.', '仿真已暂停。');
+    } else if (action === 'set_speed') {
+      const spd = Number(opts.speed);
+      if (!VALID_SPEEDS.has(spd)) throw new Error(`Invalid speed ${spd}`);
+      this.clock.speed = spd;
+      this._logEvent('SYSTEM', 'CLOCK_SPEED', `Speed set to ${spd}x.`, `倍速切换为 ${spd}x。`, { speed: spd });
+    } else if (action === 'reset') {
+      this.initializeSession('steady_state', this.operatorName, {}, false);
+    } else if (action === 'restore_initial') {
+      this.initializeSession(this.currentScenarioId, this.operatorName, this.initialOverrides, false);
+    } else if (action === 'step') {
+      const n = clip(Math.floor(Number(opts.steps ?? 1)), 1, 3600);
+      for (let i = 0; i < n; i++) this.stepOnce();
+    } else {
+      throw new Error(`Unknown clock action '${action}'`);
+    }
+    return this.getStateSnapshot();
+  }
+
+  applySetpoints(updates) {
+    for (const [k, rawVal] of Object.entries(updates || {})) {
+      let oldV;
+      let newV;
+      if (k === 'nozzle_config') {
+        newV = String(rawVal);
+        const spec = this._getNozzleSpec(newV);
+        oldV = this.setpoints.nozzle_config;
+        if (newV !== oldV) {
+          this.setpoints.nozzle_config = newV;
+          if (this.phase === 'PRODUCTION' || this.phase === 'WATER_RUN') {
+            this._setSymmetricalLances(this.activeLine, spec.active_nozzles);
+          }
+          this._rebuildV02Subsystems();
+        }
+      } else if (k === 'fines_return_mode') {
+        newV = String(rawVal);
+        if (!['CHAMBER_TOP', 'CHAMBER_MID', 'VFB_DIVERT', 'VFB'].includes(newV)) throw new Error(`Invalid fines_return_mode '${newV}'`);
+        oldV = this.setpoints.fines_return_mode;
+        this.setpoints.fines_return_mode = newV;
+      } else if (k === 'auto_nozzle_mode' || k === 'bagfilter_pulse_boost') {
+        newV = Boolean(rawVal);
+        oldV = Boolean(this.setpoints[k]);
+        this.setpoints[k] = newV;
+        this._rebuildV02Subsystems();
+      } else if (NUMERIC_SETPOINT_KEYS.includes(k)) {
+        newV = roundN(this._clampSetpoint(k, Number(rawVal)), 4);
+        oldV = Number(this.setpoints[k]);
+        this.setpoints[k] = newV;
+      } else {
+        throw new Error(`Unknown setpoint parameter: '${k}'`);
+      }
+
+      if (newV !== oldV) {
+        const [enL, zhL, unit] = PARAM_LABELS[k] || [k, k, ''];
+        const suf = unit ? ` ${unit}` : '';
+        this._logEvent(
+          'OPERATOR',
+          k === 'nozzle_config' ? 'NOZZLE_CHANGE' : 'SETPOINT_CHANGE',
+          `${enL} changed from ${oldV} to ${newV}${suf}`,
+          `${zhL}由 ${oldV} 调整为 ${newV}${suf}`,
+          { param: k, old: oldV, new: newV }
+        );
+        this._recordOperatorAction(k, oldV, newV);
+      }
+    }
+    return this.getStateSnapshot();
+  }
+
+  applyControlMode(newMode) {
+    if (newMode !== 'MANUAL' && newMode !== 'AUTO') throw new Error(`Invalid control mode '${newMode}'`);
+    const oldMode = this.controlMode;
+    if (oldMode !== newMode) {
+      if (newMode === 'AUTO') {
+        const err = this.pv.exhaust_temp_c - this.setpoints.exhaust_temp_sp_c;
+        const kp = this.profile.controllers.exhaust_temp_to_feed_flow.kp_kgh_per_c;
+        this.pi.qBias = this.actuatorCmds.feed_flow_kgh - kp * err;
+        this.pi.integral = 0;
+        this.pi.lastError = err;
+        this.pi.lastOutput = this.actuatorCmds.feed_flow_kgh;
+      } else {
+        this.setpoints.feed_flow_kgh = roundN(this._clampSetpoint('feed_flow_kgh', this.actuatorCmds.feed_flow_kgh), 2);
+      }
+      this.controlMode = newMode;
+      this._logEvent('OPERATOR', 'MODE_CHANGE', `Control mode switched from ${oldMode} to ${newMode}`, `控制模式由 ${oldMode} 切换为 ${newMode}`, { param: 'control_mode', old: oldMode, new: newMode });
+      this._recordOperatorAction('control_mode', oldMode, newMode);
+    }
+    return this.getStateSnapshot();
+  }
+
+  applyHppReset() {
+    if (this.hppTripped) {
+      this.hppTripped = false;
+      this.hppHighPressureTimerS = 0;
+      this.safetyInterlockWarn = false;
+      this.hppTrippedMap[this.activeHpp] = false;
+      if (this.setpoints.feed_flow_kgh > 2600) this.setpoints.feed_flow_kgh = 2400;
+      this.actuatorCmds.feed_flow_kgh = Math.min(this.setpoints.feed_flow_kgh, this.channels.feed_flow_kgh.value);
+      this.pv.hpp_tripped = false;
+      this.pv.safety_interlock_warn = false;
+      this.equipmentUnits.hpp.status = 'RUNNING';
+      this.equipmentUnits.feed_system.status = 'RUNNING';
+      this._rebuildV02Subsystems();
+      this._evaluateAlarms();
+      this._logEvent('OPERATOR', 'HPP_TRIP_RESET', 'HPP safety interlock trip reset by operator.', '操作员复位高压泵超压跳车联锁。');
+    }
+    return this.getStateSnapshot();
+  }
+
+  applySequenceSelect(sel) {
+    for (const k of ['use_tank', 'use_eva', 'use_line', 'use_hpp']) {
+      if (sel[k] != null) {
+        const v = Number(sel[k]);
+        if (v !== 1 && v !== 2) throw new Error(`${k} must be 1 or 2`);
+        this.selected[k] = v;
+      }
+    }
+    if (['COLD_STANDBY', 'AIR_INTAKE_HEATED', 'AIR_RUNNING', 'HEATED_READY', 'TRANSPORT_RUNNING'].includes(this.phase)) {
+      this.activeTank = this.selected.use_tank;
+      this.activeLine = this.selected.use_line;
+      this.activeHpp = this.selected.use_hpp;
+    }
+    this.activeEva = this.selected.use_eva;
+    this._rebuildV02Subsystems();
+    return this.getStateSnapshot();
+  }
+
+  applyNozzleLance(payload) {
+    if (payload.auto_nozzle_mode !== undefined) {
+      this.applySetpoints({ auto_nozzle_mode: Boolean(payload.auto_nozzle_mode) });
+    }
+    if (payload.line != null && payload.lance != null && payload.open !== undefined) {
+      const line = Number(payload.line);
+      const lance = Number(payload.lance);
+      if (line !== 1 && line !== 2) throw new Error(`Invalid nozzle line ${line}`);
+      if (lance < 1 || lance > 8) throw new Error(`Invalid lance ${lance}`);
+      this.lances[line][lance - 1] = Boolean(payload.open);
+      const openCnt = this._totalOpenLances();
+      const oldCfg = this.setpoints.nozzle_config;
+      let newCfg = oldCfg;
+      if (openCnt >= 4 && openCnt <= 8 && !(oldCfg === '6x_large' && openCnt === 6)) {
+        const cand = `${openCnt}x_std`;
+        if (this.profile.nozzle_configs[cand]) {
+          newCfg = cand;
+          this.setpoints.nozzle_config = newCfg;
+        }
+      }
+      this._rebuildV02Subsystems();
+      this._logEvent(
+        'OPERATOR',
+        'NOZZLE_LANCE_TOGGLE',
+        `Nozzle Line ${line} Lance #${lance} ${payload.open ? 'OPENED' : 'CLOSED'} (${openCnt} open)`,
+        `${line} 号线 ${lance} 号喷枪已${payload.open ? '开启' : '关闭'}（共开 ${openCnt} 支）`,
+        { line, lance, open: Boolean(payload.open), open_count: openCnt }
+      );
+      if (newCfg !== oldCfg) this._recordOperatorAction('nozzle_config', oldCfg, newCfg);
+    }
+    return this.getStateSnapshot();
+  }
+
+  applyHammer(group, enabled, intervalS = undefined) {
+    const hg = this.hammers[group];
+    if (!hg) throw new Error(`Unknown hammer group '${group}'`);
+    const oldEn = hg.enabled;
+    hg.enabled = Boolean(enabled);
+    if (intervalS !== undefined) hg.interval_s = clip(Math.floor(Number(intervalS)), 2, 120);
+    if (!hg.enabled) hg.pulsing = false;
+    this._logEvent(
+      'OPERATOR',
+      'HAMMER_CONTROL',
+      `Hammer ${hg.tag} (${group}) set to ${hg.enabled ? 'ON' : 'OFF'}`,
+      `气锤组 ${hg.tag} (${group}) 已设为 ${hg.enabled ? '开启' : '关闭'}`,
+      { group, ...hg }
+    );
+    this._recordOperatorAction(`hammer_${group}`, oldEn, hg.enabled);
+    return this.getStateSnapshot();
+  }
+
+  applyFinesDivert(line, target) {
+    if (!['CHAMBER_TOP', 'CHAMBER_MID', 'VFB'].includes(target)) throw new Error(`Invalid divert target '${target}'`);
+    if (line === 'all') {
+      this.finesDivert = { line_a: target, line_b: target, line_c: target };
+    } else if (line in this.finesDivert) {
+      this.finesDivert[line] = target;
+    } else {
+      throw new Error(`Invalid fines line '${line}'`);
+    }
+    this.setpoints.fines_return_mode = target === 'VFB' ? 'VFB_DIVERT' : target;
+    this._rebuildV02Subsystems();
+    this._logEvent('OPERATOR', 'FINES_DIVERT', `Fines ${line} diverted to ${target}`, `细粉回流 ${line} 已切换至 ${target}`, { line, target });
+    return this.getStateSnapshot();
+  }
+
+  applyPreset(preset) {
+    if (preset !== 'HOT_PRODUCTION' && preset !== 'COLD_STANDBY') throw new Error(`Invalid preset '${preset}'`);
+    const scId = preset === 'COLD_STANDBY' && this.scenarios.cold_startup_practice ? 'cold_startup_practice' : 'steady_state';
+    return this.initializeSession(scId, this.operatorName, {}, false, preset);
+  }
+
+  // -------------------------------------------------------------------------
+  // State Snapshot & Queries
+  // -------------------------------------------------------------------------
+
+  getStateSnapshot() {
+    const sc = this.scenarios[this.currentScenarioId];
+    return {
+      training_only: true,
+      profile_id: this.profile.profile_meta.profile_id,
+      clock: {
+        sim_time_s: roundN(this.clock.sim_time_s, 1),
+        formatted: formatClock(this.clock.sim_time_s),
+        running: this.clock.running,
+        speed: this.clock.speed,
+        dt_s: this.clock.dt_s,
+        step_count: this.clock.step_count,
+      },
+      control: {
+        mode: this.controlMode,
+        setpoints: { ...this.setpoints },
+        controller_output: {
+          auto_feed_flow_cmd_kgh: roundN(this.pi.lastOutput, 2),
+          pi_error_c: roundN(this.pi.lastError, 3),
+          pi_integral_kgh: roundN(this.pi.qBias + this.pi.integral, 2),
+          exhaust_fan_vfd_cmd_pct: roundN(this.vacPi.lastOutput, 2),
+          chamber_pressure_error_mbar: roundN(this.vacPi.lastError, 3),
+        },
+      },
+      pv: { ...this.pv },
+      quality: deepClone(this.quality),
+      equipment: deepClone(this.equipmentUnits),
+      alarms: this._getAlarmSummary(),
+      training: {
+        scenario_id: sc.id,
+        scenario_code: sc.code || sc.id,
+        scenario_title_en: sc.title_en || sc.id,
+        scenario_title_zh: sc.title_zh || sc.id,
+        is_exam_active: this.isExamActive,
+        exam_status: this.examStatus,
+        operator_name: this.operatorName,
+        elapsed_s: roundN(this.clock.sim_time_s, 1),
+        max_duration_s: Number(sc.max_duration_s ?? 600),
+        fault_triggered: this.faultTriggered,
+        diagnosis_submitted: this.diagnosisSubmitted,
+        diagnosis_attempts: this.diagnosisAttempts,
+        last_diagnosis_id: this.lastDiagnosisId,
+        recovery_hold_progress_s: roundN(this.recoveryHoldProgressS, 1),
+        recovery_hold_target_s: Number(sc.recovery_targets?.hold_duration_s ?? 45),
+        recovered: this.recovered,
+        latest_report_id: this.latestReportId,
+      },
+      plant_state: {
+        preset: this.preset,
+        phase: this.phase,
+        selected: { ...this.selected },
+      },
+      air_train: deepClone(this.airTrainState),
+      feed_train: deepClone(this.feedTrainState),
+      chamber_sfb: deepClone(this.chamberSfbState),
+      vfb_zones: deepClone(this.vfbZonesState),
+      recovery_train: deepClone(this.recoveryTrainState),
+      hammers: deepClone(this.hammers),
+      sequences: {
+        active_sequence: this.seqActive,
+        active_progress_pct: roundN(this.seqProgressPct, 1),
+        active_step_text_en: this.seqStepEn,
+        active_step_text_zh: this.seqStepZh,
+        states: this._evaluateSequenceStates(),
+      },
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drop-In Browser ScadaClient (100% API-compatible with frontend/js/api.js)
+// ---------------------------------------------------------------------------
+
+export class ScadaClient {
+  constructor() {
+    this.runtime = new LocalSimulatorRuntime(EMBEDDED_CONFIG);
+    this.wsState = 'connected';
+    this.stateListeners = new Set();
+    this.connListeners = new Set();
+    this._loopTimer = null;
+    this._lastWallMs = 0;
+    this._simAccS = 0;
+    this._lastEmitMs = 0;
+    this._blobUrls = [];
+    this.destroyed = false;
+  }
+
+  onState(fn) {
+    this.stateListeners.add(fn);
+    return () => this.stateListeners.delete(fn);
+  }
+
+  onConnection(fn) {
+    this.connListeners.add(fn);
+    return () => this.connListeners.delete(fn);
+  }
+
+  _emitState(snapshot) {
+    if (!snapshot) return;
+    this.stateListeners.forEach((fn) => {
+      try {
+        fn(snapshot);
+      } catch (e) {
+        console.error('State listener error:', e);
+      }
+    });
+  }
+
+  _setConn(status) {
+    this.wsState = status;
+    this.connListeners.forEach((fn) => {
+      try {
+        fn(status);
+      } catch (_) {
+        /* ignore */
+      }
+    });
+  }
+
+  connectTelemetry() {
+    if (this.destroyed) return;
+    this._setConn('connected');
+    this._emitState(this.runtime.getStateSnapshot());
+    if (this._loopTimer) return;
+    this._lastWallMs = Date.now();
+    this._lastEmitMs = Date.now();
+    this._simAccS = 0;
+    this._loopTimer = setInterval(() => {
+      const now = Date.now();
+      const clk = this.runtime.clock;
+      if (clk.running) {
+        const elapsedS = Math.min(1.0, Math.max(0, (now - this._lastWallMs) / 1000));
+        this._lastWallMs = now;
+        this._simAccS += elapsedS * Number(clk.speed);
+        const steps = Math.min(20, Math.floor(this._simAccS / clk.dt_s));
+        if (steps > 0) {
+          for (let i = 0; i < steps; i++) {
+            if (!clk.running) break;
+            this.runtime.stepOnce();
+          }
+          this._simAccS -= steps * clk.dt_s;
+        }
+        if (now - this._lastEmitMs >= 240) {
+          this._lastEmitMs = now;
+          this._emitState(this.runtime.getStateSnapshot());
+        }
+      } else {
+        this._lastWallMs = now;
+        this._simAccS = 0;
+      }
+    }, 50);
+  }
+
+  disconnectTelemetry() {
+    if (this._loopTimer) {
+      clearInterval(this._loopTimer);
+      this._loopTimer = null;
+    }
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.disconnectTelemetry();
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      this._blobUrls.forEach((u) => URL.revokeObjectURL(u));
+    }
+    this._blobUrls = [];
+  }
+
+  // ---- Core V0.1 API Methods ----
+  async getHealth() {
+    return { status: 'ok', version: VERSION, training_only: true };
+  }
+
+  async getConfig() {
+    return deepClone(EMBEDDED_CONFIG);
+  }
+
+  async getState() {
+    return this.runtime.getStateSnapshot();
+  }
+
+  async clockAction(action, opts = {}) {
+    const snap = this.runtime.handleClockAction(action, opts);
+    this._lastWallMs = Date.now();
+    this._simAccS = 0;
+    this._emitState(snap);
+    return snap;
+  }
+
+  clock(action, opts = {}) {
+    return this.clockAction(action, opts);
+  }
+
+  async setSetpoints(setpoints) {
+    const snap = this.runtime.applySetpoints(setpoints);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setControlMode(mode) {
+    const snap = this.runtime.applyControlMode(mode);
+    this._emitState(snap);
+    return snap;
+  }
+
+  setMode(mode) {
+    return this.setControlMode(mode);
+  }
+
+  async setNozzleConfig(nozzle_config) {
+    const snap = this.runtime.applySetpoints({ nozzle_config });
+    this._emitState(snap);
+    return snap;
+  }
+
+  setNozzle(nozzle_config) {
+    return this.setNozzleConfig(nozzle_config);
+  }
+
+  async resetHpp() {
+    const snap = this.runtime.applyHppReset();
+    this._emitState(snap);
+    return snap;
+  }
+
+  // ---- V0.2 Full-Plant Control & Sequence Methods ----
+  async startSequence(sequence) {
+    const snap = this.runtime.startSequence(sequence);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async selectRoute(selection) {
+    const snap = this.runtime.applySequenceSelect(selection);
+    this._emitState(snap);
+    return snap;
+  }
+
+  selectSequenceRoute(selection) {
+    return this.selectRoute(selection);
+  }
+
+  async setNozzleLance(payloadOrLine, lanceArg = undefined, openArg = undefined) {
+    const payload =
+      typeof payloadOrLine === 'object' && payloadOrLine !== null
+        ? payloadOrLine
+        : { line: payloadOrLine, lance: lanceArg, open: openArg };
+    const snap = this.runtime.applyNozzleLance(payload);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setHammer(group, enabled, interval_s = undefined) {
+    const snap = this.runtime.applyHammer(group, enabled, interval_s);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setBagfilterPulseBoost(enabled) {
+    const snap = this.runtime.applySetpoints({ bagfilter_pulse_boost: Boolean(enabled) });
+    this._emitState(snap);
+    return snap;
+  }
+
+  setBagFilterPulseBoost(enabled) {
+    return this.setBagfilterPulseBoost(enabled);
+  }
+
+  async setFinesDivert(line, target) {
+    const snap = this.runtime.applyFinesDivert(line, target);
+    this._emitState(snap);
+    return snap;
+  }
+
+  async applyPreset(preset) {
+    const snap = this.runtime.applyPreset(preset);
+    this._emitState(snap);
+    return snap;
+  }
+
+  setPreset(preset) {
+    return this.applyPreset(preset);
+  }
+
+  // ---- Trends, Alarms, Events, Training & Report Exports ----
+  async getTrends(window_s = 600) {
+    const pts = this.runtime.trends;
+    if (!pts.length) return { points: [], count: 0 };
+    const latest = pts[pts.length - 1].sim_time_s;
+    const cutoff = latest - Math.max(1, Number(window_s));
+    const filtered = pts.filter((p) => p.sim_time_s >= cutoff);
+    return { points: deepClone(filtered), count: filtered.length };
+  }
+
+  async getAlarms() {
+    const summary = this.runtime._getAlarmSummary();
+    return {
+      active: summary.active,
+      history: [...this.runtime.alarmHistory].slice(-200).reverse(),
+    };
+  }
+
+  async ackAlarm(alarm_id) {
+    const res = this.runtime.acknowledgeAlarms(alarm_id, false);
+    this._emitState(this.runtime.getStateSnapshot());
+    return res;
+  }
+
+  async ackAllAlarms() {
+    const res = this.runtime.acknowledgeAlarms(null, true);
+    this._emitState(this.runtime.getStateSnapshot());
+    return res;
+  }
+
+  async getEvents(category = 'ALL', limit = 200) {
+    const cat = String(category || 'ALL').toUpperCase();
+    let list = this.runtime.events;
+    if (cat !== 'ALL') list = list.filter((e) => e.category === cat);
+    const sliced = list.slice(-Math.max(1, Number(limit))).reverse();
+    return { events: deepClone(sliced), count: sliced.length };
+  }
+
+  async startTraining(scenario_id, operator_name = 'Operator', initial_overrides = {}, auto_start = null) {
+    const snap = this.runtime.initializeSession(scenario_id, operator_name, initial_overrides, auto_start);
+    this._lastWallMs = Date.now();
+    this._simAccS = 0;
+    this._emitState(snap);
+    return snap;
+  }
+
+  async submitDiagnosis(diagnosis_id) {
+    const res = this.runtime.submitDiagnosis(diagnosis_id);
+    this._emitState(this.runtime.getStateSnapshot());
+    return res;
+  }
+
+  async finishTraining() {
+    const report = this.runtime.finishTraining('MANUAL_SUBMIT');
+    this._emitState(this.runtime.getStateSnapshot());
+    return report;
+  }
+
+  async getLatestReport() {
+    const id = this.runtime.latestReportId;
+    if (!id) return { report: null };
+    return deepClone(this.runtime.reports[id]);
+  }
+
+  async getReports() {
+    const list = [...this.runtime.reportOrder].reverse().map((id) => {
+      const r = this.runtime.reports[id];
+      return {
+        report_id: r.report_id,
+        generated_at: r.generated_at,
+        operator_name: r.operator_name,
+        scenario_id: r.scenario_id,
+        scenario_code: r.scenario_code,
+        scenario_title_en: r.scenario_title_en,
+        scenario_title_zh: r.scenario_title_zh,
+        total_score: r.total_score,
+        max_score: r.max_score,
+        grade: r.grade,
+        recovered: r.metrics.recovered,
+      };
+    });
+    return { reports: list };
+  }
+
+  getExportUrl(reportId, format = 'html') {
+    const report = this.runtime.reports[reportId];
+    if (!report) return '#';
+    const fmt = String(format || 'html').toLowerCase();
+    let content;
+    let mime;
+    if (fmt === 'json') {
+      content = JSON.stringify(report, null, 2);
+      mime = 'application/json;charset=utf-8';
+    } else if (fmt === 'md' || fmt === 'markdown') {
+      content = buildReportMarkdown(report);
+      mime = 'text/markdown;charset=utf-8';
+    } else {
+      content = buildReportHtml(report);
+      mime = 'text/html;charset=utf-8';
+    }
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const url = URL.createObjectURL(new Blob([content], { type: mime }));
+      this._blobUrls.push(url);
+      return url;
+    }
+    return `data:${mime},${encodeURIComponent(content)}`;
+  }
+
+  exportReportUrl(reportId, format = 'html') {
+    return this.getExportUrl(reportId, format);
+  }
+}
