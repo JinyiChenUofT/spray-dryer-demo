@@ -8,15 +8,27 @@
  * Bag Filter (BF-01) + Pulse-Jet + Anti-Condensation + Rework Cyclone + Exhaust Fan & Stack.
  */
 
-import { t, fmt, fmtInt } from '../i18n.js';
+import { t, pick, fmt, fmtInt, escapeHtml } from '../i18n.js';
+
+const SOP_STARTUP_STEPS = [
+  { id: 'AIR_INTAKE_HEAT_ON', labelKey: 'sop.s1' },
+  { id: 'AIR_ON', labelKey: 'sop.s2' },
+  { id: 'HEAT_ON', labelKey: 'sop.s3' },
+  { id: 'TRANSPORT_ON', labelKey: 'sop.s4' },
+  { id: 'WATER_ON', labelKey: 'sop.s5' },
+  { id: 'PRODUCT_ON', labelKey: 'sop.s6' },
+];
 
 export class OverviewPage {
-  constructor(container, { onSelectEquipment, onNavigate }) {
+  constructor(container, { client, showToast, onSelectEquipment, onNavigate }) {
     this.container = container;
+    this.client = client;
+    this.showToast = showToast;
     this.onSelectEquipment = onSelectEquipment;
     this.onNavigate = onNavigate;
     this.lastState = null;
     this.lastConfig = null;
+    this.sopExpandedOverride = null; // null = auto (compact in PRODUCTION, expanded in startup)
     this.renderShell();
   }
 
@@ -35,6 +47,34 @@ export class OverviewPage {
               <span class="legend-item"><span class="legend-line" style="background:#e2e8f0"></span><span data-i18n="ov.leg_powder">${t('ov.leg_powder')}</span></span>
               <span class="legend-item"><span class="legend-line" style="background:#10b981"></span><span data-i18n="ov.leg_fines">${t('ov.leg_fines')}</span></span>
               <span class="legend-item"><span class="legend-line" style="background:#eab308"></span><span data-i18n="ov.leg_feed">${t('ov.leg_feed')}</span></span>
+            </div>
+          </div>
+
+          <!-- V0.4.1 Compact SOP Quick Startup Bar -->
+          <div class="sop-stepper-bar" id="ov-sop-bar">
+            <div class="sop-stepper-head">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span style="font-size:11.5px;font-weight:700;color:var(--text-secondary)" data-i18n="sop.bar_title">${t('sop.bar_title')}</span>
+                <span class="status-pill normal" id="ov-sop-phase-pill">${t('sop.prod_ready')}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button id="ov-btn-cold-start" class="btn btn-sm btn-amber" data-i18n="sop.cold_btn">${t('sop.cold_btn')}</button>
+                <button id="ov-btn-hot-prod" class="btn btn-sm btn-emerald" data-i18n="sop.hot_btn">${t('sop.hot_btn')}</button>
+                <button id="ov-btn-sop-toggle" class="btn btn-sm btn-ghost" data-i18n="sop.expand">${t('sop.expand')}</button>
+              </div>
+            </div>
+            <div class="sop-stepper-track hidden" id="ov-sop-track">
+              ${SOP_STARTUP_STEPS.map(
+                (st) => `
+                <button class="sop-step-btn st-END" data-ov-seq="${st.id}" id="ov-sop-btn-${st.id}">
+                  <div class="sop-step-title" data-i18n="${st.labelKey}">${t(st.labelKey)}</div>
+                  <div class="sop-step-meta">
+                    <span id="ov-sop-st-${st.id}">✓ END</span>
+                  </div>
+                  <div class="sop-step-reason hidden" id="ov-sop-rsn-${st.id}"></div>
+                </button>
+              `
+              ).join('')}
             </div>
           </div>
 
@@ -167,10 +207,13 @@ export class OverviewPage {
                 <rect class="eq-outline" x="12" y="14" width="474" height="106" rx="5" fill="#131e2c" stroke="#334a66" stroke-width="1.4"/>
                 <text x="22" y="30" fill="#8da2bc" font-size="9.5" font-weight="700">AHU-100 · MAIN AIR INTAKE, HEAT RECOVERY &amp; STEAM HEATER</text>
 
-                <!-- Outside Damper XV-101 & Pre-Heater HX-101 -->
-                <rect x="20" y="54" width="24" height="36" rx="2" fill="#0d1520" stroke="#475569"/>
-                <line id="ov-xv101-blade" x1="24" y1="72" x2="40" y2="72" stroke="#10b981" stroke-width="2.5"/>
-                <text x="32" y="102" fill="#647b96" font-size="8.5" text-anchor="middle" class="mono">XV-101</text>
+                <!-- Clickable Outside Damper XV-101 -->
+                <g class="pid-valve" data-valve-id="XV-101" id="ov-valve-XV-101">
+                  <title>XV-101 — ${t('ov.valve_tip')}</title>
+                  <rect id="ov-xv101-box" x="20" y="54" width="24" height="36" rx="3" fill="rgba(16,185,129,0.16)" stroke="#10b981" stroke-width="1.4"/>
+                  <line id="ov-xv101-blade" x1="24" y1="72" x2="40" y2="72" stroke="#10b981" stroke-width="2.6"/>
+                  <text x="32" y="102" fill="#e6edf5" font-size="8.5" font-weight="700" text-anchor="middle" class="mono">XV-101</text>
+                </g>
 
                 <rect id="ov-hx101-box" x="50" y="56" width="32" height="32" rx="2" fill="#111d2c" stroke="#38bdf8" stroke-width="1.2"/>
                 <path d="M55 82 L61 62 L67 82 L73 62 L77 78" fill="none" stroke="#38bdf8" stroke-width="1.3"/>
@@ -212,8 +255,14 @@ export class OverviewPage {
                 <text class="pid-tag-label" x="411" y="56">TT-103</text>
                 <text class="pid-tag-val" id="ov-main-temp" x="411" y="72" font-size="10.5">190.0°C</text>
 
-                <text x="326" y="100" fill="#8da2bc" font-size="8.5" class="mono">XV-103: <tspan id="ov-xv103-st" fill="#10b981">OPEN</tspan></text>
-                <text x="406" y="100" fill="#8da2bc" font-size="8.5" class="mono">HR: <tspan id="ov-hr-kw" fill="#10b981">162kW</tspan></text>
+                <!-- Clickable Main Steam Isolation Valve XV-103 -->
+                <g class="pid-valve" data-valve-id="XV-103" id="ov-valve-XV-103">
+                  <title>XV-103 — ${t('ov.valve_tip')}</title>
+                  <rect id="ov-xv103-box" x="324" y="88" width="76" height="20" rx="3" fill="rgba(16,185,129,0.16)" stroke="#10b981" stroke-width="1.2"/>
+                  <circle id="ov-xv103-dot" cx="332" cy="98" r="3.2" fill="#10b981"/>
+                  <text x="339" y="101" fill="#e6edf5" font-size="8" font-weight="700" class="mono">XV-103 <tspan id="ov-xv103-st" fill="#10b981">OPEN</tspan></text>
+                </g>
+                <text x="406" y="101" fill="#8da2bc" font-size="8.5" class="mono">HR: <tspan id="ov-hr-kw" fill="#10b981">162kW</tspan></text>
 
                 <!-- Fan Room Sub-Panel -->
                 <rect x="12" y="130" width="120" height="122" rx="5" fill="#131e2c" stroke="#334a66" stroke-width="1.3"/>
@@ -293,12 +342,28 @@ export class OverviewPage {
                 <text x="603" y="142" fill="#e6edf5" font-size="10.5" font-weight="700" text-anchor="middle">DR-01 · MAIN CHAMBER</text>
                 <text x="603" y="155" fill="#7f97b4" font-size="8.5" text-anchor="middle" class="mono" id="ov-nozzle-summary">L2 · 6/8 Lances · 65.0 µm</text>
 
-                <!-- Dual Exhaust Temps TT-301A / TT-301B -->
-                <text x="696" y="82" fill="#7f97b4" font-size="8" text-anchor="middle" class="mono">TT-301A / TT-301B</text>
-                <rect class="pid-tag-box" x="628" y="86" width="66" height="22"/>
-                <text x="661" y="100" class="pid-tag-val" id="ov-tt301a" text-anchor="middle" font-size="10">85.1°C</text>
-                <rect class="pid-tag-box" x="698" y="86" width="66" height="22"/>
-                <text x="731" y="100" class="pid-tag-val" id="ov-tt301b" text-anchor="middle" font-size="10">85.0°C</text>
+                <!-- Prominent ★ EXHAUST · TT-301A / TT-301B Hero Instrumentation Block -->
+                <g class="exhaust-hero-group" id="ov-exh-hero-group">
+                  <!-- Thermocouple leader line to main chamber exhaust exit duct -->
+                  <path d="M 780 62 L 746 62 L 746 158" fill="none" stroke="#38bdf8" stroke-width="1.4" stroke-dasharray="3 2" opacity="0.85"/>
+                  <circle cx="746" cy="162" r="4" fill="#38bdf8" stroke="#0d1520" stroke-width="1.2"/>
+
+                  <!-- Hero Outer Frame (x:780..998, y:6..84 — crisp clearance from HPP-1 & CY-1..5) -->
+                  <rect class="exhaust-hero-box" x="780" y="6" width="218" height="78" rx="5" fill="#111d2b" stroke="#38bdf8" stroke-width="1.8"/>
+                  <rect class="exhaust-hero-hdr" x="781" y="7" width="216" height="20" rx="4" fill="#182c42"/>
+                  <text x="789" y="20" fill="#38bdf8" font-size="9" font-weight="700" class="mono">★ EXHAUST · TT-301A / B</text>
+                  <text x="990" y="20" fill="#fde68a" font-size="8.5" font-weight="700" text-anchor="end" class="mono" id="ov-exh-hero-sp">SP 85.0°C</text>
+
+                  <!-- Left Tile: TT-301A -->
+                  <rect class="exhaust-hero-tile pid-tag-box" x="788" y="32" width="98" height="45" rx="3"/>
+                  <text x="795" y="45" fill="#94a3b8" font-size="8.5" font-weight="700" class="mono">TT-301A</text>
+                  <text x="837" y="68" class="pid-tag-val cyan" id="ov-tt301a" text-anchor="middle" style="font-size:13.5px;font-weight:800">85.1 °C</text>
+
+                  <!-- Right Tile: TT-301B -->
+                  <rect class="exhaust-hero-tile pid-tag-box" x="892" y="32" width="98" height="45" rx="3"/>
+                  <text x="899" y="45" fill="#94a3b8" font-size="8.5" font-weight="700" class="mono">TT-301B</text>
+                  <text x="941" y="68" class="pid-tag-val cyan" id="ov-tt301b" text-anchor="middle" style="font-size:13.5px;font-weight:800">85.0 °C</text>
+                </g>
 
                 <!-- Chamber Vacuum PT-301 -->
                 <rect class="pid-tag-box" x="634" y="176" width="84" height="36"/>
@@ -525,23 +590,38 @@ export class OverviewPage {
                 <text x="1172" y="449" fill="#10b981" font-size="9" font-weight="700">FINES BLOWERS &amp; HEATERS</text>
                 <text x="1172" y="463" fill="#8da2bc" font-size="8.5" class="mono">Total: <tspan id="ov-fin-tot" fill="#10b981" font-weight="700">200.6 kg/h</tspan></text>
 
-                <!-- Line A Blower + Heater -->
+                <!-- Line A Blower + Heater + Clickable Divert Pill -->
                 <rect x="1172" y="472" width="184" height="42" rx="3" fill="#0e1a1a" stroke="#254c43"/>
                 <circle id="ov-bla-dot" cx="1188" cy="493" r="9" fill="#0c1517" stroke="#10b981" stroke-width="1.5"/>
                 <text x="1204" y="489" fill="#e6edf5" font-size="8.5" font-weight="700" class="mono">BL-501A / HX-501A</text>
-                <text x="1204" y="504" fill="#10b981" font-size="8.5" class="mono" id="ov-bla-info">65% · 45°C · TOP</text>
+                <text x="1204" y="504" fill="#10b981" font-size="8.5" class="mono" id="ov-bla-info">65% · 45°C</text>
+                <g class="fines-divert-pill" data-fines-toggle="line_a" id="ov-fin-tog-line_a">
+                  <title>${t('ov.fines_toggle_tip')}</title>
+                  <rect id="ov-fin-bg-line_a" x="1306" y="488" width="44" height="19" rx="3" fill="rgba(16,185,129,0.18)" stroke="#10b981"/>
+                  <text id="ov-fin-txt-line_a" x="1328" y="501" fill="#10b981" font-size="8" font-weight="700" text-anchor="middle" class="mono">TOP</text>
+                </g>
 
-                <!-- Line B Blower + Heater -->
+                <!-- Line B Blower + Heater + Clickable Divert Pill -->
                 <rect x="1172" y="520" width="184" height="42" rx="3" fill="#0e1a1a" stroke="#254c43"/>
                 <circle id="ov-blb-dot" cx="1188" cy="541" r="9" fill="#0c1517" stroke="#10b981" stroke-width="1.5"/>
                 <text x="1204" y="537" fill="#e6edf5" font-size="8.5" font-weight="700" class="mono">BL-501B / HX-501B</text>
-                <text x="1204" y="552" fill="#10b981" font-size="8.5" class="mono" id="ov-blb-info">65% · 45°C · TOP</text>
+                <text x="1204" y="552" fill="#10b981" font-size="8.5" class="mono" id="ov-blb-info">65% · 45°C</text>
+                <g class="fines-divert-pill" data-fines-toggle="line_b" id="ov-fin-tog-line_b">
+                  <title>${t('ov.fines_toggle_tip')}</title>
+                  <rect id="ov-fin-bg-line_b" x="1306" y="536" width="44" height="19" rx="3" fill="rgba(16,185,129,0.18)" stroke="#10b981"/>
+                  <text id="ov-fin-txt-line_b" x="1328" y="549" fill="#10b981" font-size="8" font-weight="700" text-anchor="middle" class="mono">TOP</text>
+                </g>
 
-                <!-- Line C Blower + Heater -->
+                <!-- Line C Blower + Heater + Clickable Divert Pill -->
                 <rect x="1172" y="568" width="184" height="42" rx="3" fill="#0e1a1a" stroke="#254c43"/>
                 <circle id="ov-blc-dot" cx="1188" cy="589" r="9" fill="#0c1517" stroke="#10b981" stroke-width="1.5"/>
                 <text x="1204" y="585" fill="#e6edf5" font-size="8.5" font-weight="700" class="mono">BL-501C / HX-501C</text>
-                <text x="1204" y="600" fill="#10b981" font-size="8.5" class="mono" id="ov-blc-info">60% · 42°C · TOP</text>
+                <text x="1204" y="600" fill="#10b981" font-size="8.5" class="mono" id="ov-blc-info">60% · 42°C</text>
+                <g class="fines-divert-pill" data-fines-toggle="line_c" id="ov-fin-tog-line_c">
+                  <title>${t('ov.fines_toggle_tip')}</title>
+                  <rect id="ov-fin-bg-line_c" x="1306" y="584" width="44" height="19" rx="3" fill="rgba(16,185,129,0.18)" stroke="#10b981"/>
+                  <text id="ov-fin-txt-line_c" x="1328" y="597" fill="#10b981" font-size="8" font-weight="700" text-anchor="middle" class="mono">TOP</text>
+                </g>
 
                 <g class="eq-alarm-badge">
                   <circle class="eq-alarm-dot" cx="1356" cy="442" r="4.5" fill="#f59e0b"/>
@@ -611,10 +691,13 @@ export class OverviewPage {
                 <path d="M1324 94 L1328 106 L1324 118 L1320 106 Z" fill="#10b981" opacity="0.85"/>
                 <text x="1324" y="134" fill="#10b981" font-size="9" font-weight="700" text-anchor="middle" class="mono" id="ov-fn501-vfd">FN-501 74%</text>
 
-                <!-- Stack Dampers XV-501A/B -->
-                <rect x="1302" y="20" width="44" height="34" rx="3" fill="#131f2e" stroke="#475569" stroke-width="1.3"/>
-                <line id="ov-stack-dmp" x1="1310" y1="37" x2="1338" y2="37" stroke="#10b981" stroke-width="2.5"/>
-                <text x="1324" y="15" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">XV-501A/B STACK</text>
+                <!-- Clickable Stack Dampers XV-501A/B -->
+                <g class="pid-valve" data-valve-id="XV-501A/B" id="ov-valve-XV-501AB">
+                  <title>XV-501A/B — ${t('ov.valve_tip')}</title>
+                  <rect id="ov-stack-box" x="1302" y="20" width="44" height="34" rx="3" fill="rgba(16,185,129,0.16)" stroke="#10b981" stroke-width="1.4"/>
+                  <line id="ov-stack-dmp" x1="1310" y1="37" x2="1338" y2="37" stroke="#10b981" stroke-width="2.6"/>
+                  <text x="1324" y="15" fill="#e6edf5" font-size="8" font-weight="700" text-anchor="middle" class="mono">XV-501A/B</text>
+                </g>
 
                 <!-- Rework Cyclone CY-RW + Rework Hopper TK-501 -->
                 <path d="M 1068 468 L 1128 468 L 1128 504 L 1106 558 L 1090 558 L 1068 504 Z"
@@ -714,6 +797,91 @@ export class OverviewPage {
       </div>
     `;
 
+    // Clickable Isolation Valves on Page 01 (stopPropagation so parent drawer does not open)
+    this.container.querySelectorAll('.pid-valve[data-valve-id]').forEach((vNode) => {
+      vNode.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!this.client) return;
+        const vid = vNode.getAttribute('data-valve-id');
+        const curOpen = this._isValveOpen(vid);
+        const nextOpen = !curOpen;
+        try {
+          await this.client.setValve(vid, nextOpen);
+          this.showToast?.(
+            t('ov.valve_toggled', { id: vid, state: nextOpen ? t('common.open') : t('common.closed') }),
+            nextOpen ? 'success' : 'warning'
+          );
+        } catch (err) {
+          this.showToast?.(err.message, 'error');
+        }
+      });
+    });
+
+    // Clickable Fines Return Divert Pills (TOP <-> VFB)
+    this.container.querySelectorAll('.fines-divert-pill[data-fines-toggle]').forEach((pill) => {
+      pill.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!this.client) return;
+        const line = pill.getAttribute('data-fines-toggle');
+        const cur = this.lastState?.recovery_train?.fines_lines?.[line]?.divert || 'CHAMBER_TOP';
+        const isVfb = cur === 'VFB' || cur === 'VFB_DIVERT';
+        const nextTarget = isVfb ? 'CHAMBER_TOP' : 'VFB';
+        try {
+          await this.client.setFinesDivert(line, nextTarget);
+          this.showToast?.(
+            t('ov.fines_toggled', { line: line.replace('_', ' ').toUpperCase(), target: nextTarget }),
+            'success'
+          );
+        } catch (err) {
+          this.showToast?.(err.message, 'error');
+        }
+      });
+    });
+
+    // SOP Quick Startup Bar controls
+    this.container.querySelector('#ov-btn-cold-start')?.addEventListener('click', async () => {
+      if (!this.client) return;
+      try {
+        await this.client.applyPreset('COLD_STANDBY');
+        await this.client.clockAction('play');
+        this.sopExpandedOverride = true;
+        this.showToast?.(t('sop.cold_btn'), 'info');
+      } catch (err) {
+        this.showToast?.(err.message, 'error');
+      }
+    });
+
+    this.container.querySelector('#ov-btn-hot-prod')?.addEventListener('click', async () => {
+      if (!this.client) return;
+      try {
+        await this.client.applyPreset('HOT_PRODUCTION');
+        this.sopExpandedOverride = false;
+        this.showToast?.(t('sop.hot_btn'), 'success');
+      } catch (err) {
+        this.showToast?.(err.message, 'error');
+      }
+    });
+
+    this.container.querySelector('#ov-btn-sop-toggle')?.addEventListener('click', () => {
+      const track = this.container.querySelector('#ov-sop-track');
+      const currentlyVisible = track && !track.classList.contains('hidden');
+      this.sopExpandedOverride = !currentlyVisible;
+      if (this.lastState) this._updateSopBar(this.lastState);
+    });
+
+    this.container.querySelectorAll('[data-ov-seq]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!this.client) return;
+        const seqId = btn.getAttribute('data-ov-seq');
+        try {
+          await this.client.startSequence(seqId);
+          this.showToast?.(t('ft.seq_started', { seq: t(`seq.${seqId}`) }), 'success');
+        } catch (err) {
+          this.showToast?.(err.message, 'error');
+        }
+      });
+    });
+
     // Click any equipment module -> open contextual detail drawer
     this.container.querySelectorAll('.eq-node').forEach((node) => {
       node.addEventListener('click', () => {
@@ -729,6 +897,60 @@ export class OverviewPage {
       this.container.querySelector(sel)?.addEventListener('click', () => {
         if (this.onNavigate) this.onNavigate('feed_train');
       });
+    });
+  }
+
+  _isValveOpen(valveId) {
+    const vMap = this.lastState?.valves;
+    if (vMap && Object.prototype.hasOwnProperty.call(vMap, valveId)) {
+      return Boolean(vMap[valveId]);
+    }
+    if (valveId === 'XV-101') return this.lastState?.air_train?.intake_damper_open !== false;
+    if (valveId === 'XV-103') return this.lastState?.air_train?.main_steam_iso_open !== false;
+    if (valveId === 'XV-501A/B') return this.lastState?.recovery_train?.exhaust_fan?.stack_dampers_open !== false;
+    return true;
+  }
+
+  _updateSopBar(state) {
+    const phase = state.plant_state?.phase || 'PRODUCTION';
+    const seqs = state.sequences || {};
+    const seqStates = seqs.states || {};
+    const isProd = phase === 'PRODUCTION' && !seqs.active_sequence;
+    const expanded = this.sopExpandedOverride !== null ? this.sopExpandedOverride : !isProd;
+
+    const track = this.container.querySelector('#ov-sop-track');
+    const toggleBtn = this.container.querySelector('#ov-btn-sop-toggle');
+    const phasePill = this.container.querySelector('#ov-sop-phase-pill');
+    if (track) track.classList.toggle('hidden', !expanded);
+    if (toggleBtn) toggleBtn.textContent = expanded ? t('sop.collapse') : t('sop.expand');
+    if (phasePill) {
+      phasePill.textContent = isProd ? t('sop.prod_ready') : t(`phase.${phase}`) || phase;
+      phasePill.className = `status-pill ${isProd ? 'normal' : phase === 'COLD_STANDBY' ? 'warning' : 'info'}`;
+    }
+
+    SOP_STARTUP_STEPS.forEach((step) => {
+      const stObj = seqStates[step.id] || { status: isProd ? 'END' : 'FREE' };
+      const st = stObj.status || 'FREE';
+      const btn = this.container.querySelector(`#ov-sop-btn-${step.id}`);
+      const meta = this.container.querySelector(`#ov-sop-st-${step.id}`);
+      const rsn = this.container.querySelector(`#ov-sop-rsn-${step.id}`);
+      if (btn) {
+        btn.className = `sop-step-btn st-${st}`;
+        btn.disabled = st === 'INTLOCK' || st === 'RUN';
+        const reasonTxt = pick(stObj, 'reason');
+        btn.title = reasonTxt || t(`seq.${step.id}`);
+      }
+      if (meta) {
+        if (st === 'END') meta.textContent = '✓ END';
+        else if (st === 'RUN') meta.textContent = `RUN ${fmt(seqs.active_progress_pct ?? 0, 0)}%`;
+        else if (st === 'FREE') meta.textContent = t('sop.cta_start');
+        else meta.textContent = '🔒 INTLOCK';
+      }
+      if (rsn) {
+        const reasonTxt = pick(stObj, 'reason');
+        rsn.textContent = reasonTxt || '';
+        rsn.classList.toggle('hidden', !(st === 'INTLOCK' && reasonTxt));
+      }
     });
   }
 
@@ -805,7 +1027,7 @@ export class OverviewPage {
     const plume = this.container.querySelector('#ov-spray-cone');
     if (plume) plume.setAttribute('opacity', feedRunning ? '1' : '0.06');
 
-    // 2. Fan Room & Main Air Train
+    // 2. Fan Room & Main Air Train + Clickable Valves XV-101 & XV-103
     const outTemp = air.outside_temp_c ?? pv.outside_air_temp_c ?? pv.ambient_temp_c ?? 22.0;
     this._setText('ov-out-temp', `${fmt(outTemp, 1)}°C`, outTemp < 15 ? 'cyan' : 'ok');
     this._setRing('ov-hx101-box', Boolean(air.preheater_running), '#f59e0b');
@@ -817,7 +1039,32 @@ export class OverviewPage {
     this._setText('ov-hr-kw', `${fmtInt(air.heat_recovery_duty_kw ?? 162)}kW`);
     this._setText('ov-s1-pct', `S1:${fmt(air.steam_valve_s1_pct ?? 75, 0)}%`);
     this._setText('ov-s2-pct', `S2:${fmt(air.steam_valve_s2_pct ?? 68, 0)}%`);
-    this._setText('ov-xv103-st', air.main_steam_iso_open === false ? t('common.closed') : t('common.open'));
+
+    const xv101Open = this._isValveOpen('XV-101');
+    const xv101Box = this.container.querySelector('#ov-xv101-box');
+    const xv101Blade = this.container.querySelector('#ov-xv101-blade');
+    if (xv101Box && xv101Blade) {
+      xv101Box.setAttribute('fill', xv101Open ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.2)');
+      xv101Box.setAttribute('stroke', xv101Open ? '#10b981' : '#ef4444');
+      xv101Blade.setAttribute('stroke', xv101Open ? '#10b981' : '#ef4444');
+      xv101Blade.setAttribute('x1', xv101Open ? '24' : '32');
+      xv101Blade.setAttribute('y1', xv101Open ? '72' : '60');
+      xv101Blade.setAttribute('x2', xv101Open ? '40' : '32');
+      xv101Blade.setAttribute('y2', xv101Open ? '72' : '84');
+    }
+
+    const xv103Open = this._isValveOpen('XV-103');
+    const xv103Box = this.container.querySelector('#ov-xv103-box');
+    const xv103Dot = this.container.querySelector('#ov-xv103-dot');
+    const xv103St = this.container.querySelector('#ov-xv103-st');
+    if (xv103Box && xv103Dot && xv103St) {
+      xv103Box.setAttribute('fill', xv103Open ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.2)');
+      xv103Box.setAttribute('stroke', xv103Open ? '#10b981' : '#ef4444');
+      xv103Dot.setAttribute('fill', xv103Open ? '#10b981' : '#ef4444');
+      xv103St.setAttribute('fill', xv103Open ? '#10b981' : '#fca5a5');
+      xv103St.textContent = xv103Open ? t('common.open') : t('common.closed');
+    }
+
     this._setText('ov-main-flow', `${fmtInt(pv.main_air_flow_kgh)}`);
     this._setText('ov-main-temp', `${fmt(pv.main_air_temp_c, 1)}°C`, this._severityClass(pv.main_air_temp_c, alarmsCfg.main_air_temp_c));
 
@@ -868,8 +1115,14 @@ export class OverviewPage {
     this._setText('ov-nozzle-summary', `L${activeLine} · ${openCount}/8 · ${fmt(pv.droplet_smd_um, 1)} µm`);
 
     const exhSev = this._severityClass(pv.exhaust_temp_c, alarmsCfg.exhaust_temp_c);
-    this._setText('ov-tt301a', `${fmt(cs.exhaust_temp_1_c ?? pv.exhaust_temp_1_c ?? pv.exhaust_temp_c, 1)}°C`, exhSev);
-    this._setText('ov-tt301b', `${fmt(cs.exhaust_temp_2_c ?? pv.exhaust_temp_2_c ?? pv.exhaust_temp_c, 1)}°C`, exhSev);
+    this._setText('ov-tt301a', `${fmt(cs.exhaust_temp_1_c ?? pv.exhaust_temp_1_c ?? pv.exhaust_temp_c, 1)} °C`, exhSev === 'ok' ? 'cyan' : exhSev);
+    this._setText('ov-tt301b', `${fmt(cs.exhaust_temp_2_c ?? pv.exhaust_temp_2_c ?? pv.exhaust_temp_c, 1)} °C`, exhSev === 'ok' ? 'cyan' : exhSev);
+    this._setText('ov-exh-hero-sp', `SP ${fmt(control.setpoints?.exhaust_temp_sp_c ?? 85.0, 1)}°C`);
+    const heroGrp = this.container.querySelector('#ov-exh-hero-group');
+    if (heroGrp) {
+      heroGrp.classList.toggle('alarm-warning', exhSev === 'warning');
+      heroGrp.classList.toggle('alarm-critical', exhSev === 'critical');
+    }
 
     const chVac = cs.chamber_pressure_mbar ?? pv.chamber_pressure_mbar ?? -1.2;
     const vacSev = this._severityClass(chVac, alarmsCfg.chamber_pressure_mbar);
@@ -1003,19 +1256,36 @@ export class OverviewPage {
     this._setText('ov-fin-pc', `${fmt(pc, 1)} mbar`);
     this._setText('ov-fin-tot', `${fmt(pv.fines_return_flow_kgh, 1)} kg/h`);
 
-    const shortDiv = (d) => (d === 'CHAMBER_MID' ? 'MID' : d === 'VFB' || d === 'VFB_DIVERT' ? 'VFB' : 'TOP');
+    const shortDiv = (d) => (d === 'CHAMBER_MID' ? 'MID' : d === 'VFB' || d === 'VFB_DIVERT' ? 'VFB-D' : 'TOP');
     this._setRing('ov-bla-dot', la.running !== false);
     this._setRing('ov-blb-dot', lb.running !== false);
     this._setRing('ov-blc-dot', lc.running !== false);
-    this._setText('ov-bla-info', `${fmt(la.vfd_pct ?? 65, 0)}% · ${fmt(la.heater_temp_c ?? 45, 0)}°C · ${shortDiv(la.divert)}`);
-    this._setText('ov-blb-info', `${fmt(lb.vfd_pct ?? 65, 0)}% · ${fmt(lb.heater_temp_c ?? 45, 0)}°C · ${shortDiv(lb.divert)}`);
-    this._setText('ov-blc-info', `${fmt(lc.vfd_pct ?? 60, 0)}% · ${fmt(lc.heater_temp_c ?? 42, 0)}°C · ${shortDiv(lc.divert)}`);
+    this._setText('ov-bla-info', `${fmt(la.vfd_pct ?? 65, 0)}% · ${fmt(la.heater_temp_c ?? 45, 0)}°C`);
+    this._setText('ov-blb-info', `${fmt(lb.vfd_pct ?? 65, 0)}% · ${fmt(lb.heater_temp_c ?? 45, 0)}°C`);
+    this._setText('ov-blc-info', `${fmt(lc.vfd_pct ?? 60, 0)}% · ${fmt(lc.heater_temp_c ?? 42, 0)}°C`);
+
+    [
+      { key: 'line_a', d: la.divert },
+      { key: 'line_b', d: lb.divert },
+      { key: 'line_c', d: lc.divert },
+    ].forEach(({ key, d }) => {
+      const sd = shortDiv(d);
+      const isVfb = sd === 'VFB-D';
+      const bg = this.container.querySelector(`#ov-fin-bg-${key}`);
+      const txt = this.container.querySelector(`#ov-fin-txt-${key}`);
+      if (bg && txt) {
+        bg.setAttribute('fill', isVfb ? 'rgba(56,189,248,0.2)' : 'rgba(16,185,129,0.18)');
+        bg.setAttribute('stroke', isVfb ? '#38bdf8' : '#10b981');
+        txt.setAttribute('fill', isVfb ? '#38bdf8' : '#10b981');
+        txt.textContent = sd;
+      }
+    });
 
     // Divert pipe animation highlighting
     const divs = [la.divert, lb.divert, lc.divert].map(shortDiv);
     const anyTop = divs.includes('TOP') || !fl.line_a;
     const anyMid = divs.includes('MID');
-    const anyVfb = divs.includes('VFB');
+    const anyVfb = divs.includes('VFB-D');
     this.container.querySelector('#ov-flow-fines-a')?.classList.toggle('stopped', la.running === false);
     this.container.querySelector('#ov-flow-fines-b')?.classList.toggle('stopped', lb.running === false);
     this.container.querySelector('#ov-flow-fines-c')?.classList.toggle('stopped', lc.running === false);
@@ -1064,8 +1334,21 @@ export class OverviewPage {
     const exhFan = rec.exhaust_fan || {};
     this._setRing('ov-fn501-ring', exhFan.running !== false && airRunning);
     this._setText('ov-fn501-vfd', `FN-501 ${fmt(exhFan.vfd_pct ?? 74, 0)}%`);
+    const stackOpen = this._isValveOpen('XV-501A/B');
+    const stackBox = this.container.querySelector('#ov-stack-box');
     const stackDmp = this.container.querySelector('#ov-stack-dmp');
-    if (stackDmp) stackDmp.setAttribute('stroke', exhFan.stack_dampers_open === false ? '#64748b' : '#10b981');
+    if (stackBox && stackDmp) {
+      stackBox.setAttribute('fill', stackOpen ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.2)');
+      stackBox.setAttribute('stroke', stackOpen ? '#10b981' : '#ef4444');
+      stackDmp.setAttribute('stroke', stackOpen ? '#10b981' : '#ef4444');
+      stackDmp.setAttribute('x1', stackOpen ? '1310' : '1324');
+      stackDmp.setAttribute('y1', stackOpen ? '37' : '25');
+      stackDmp.setAttribute('x2', stackOpen ? '1338' : '1324');
+      stackDmp.setAttribute('y2', stackOpen ? '37' : '49');
+    }
+
+    // Update Compact SOP Startup Stepper
+    this._updateSopBar(state);
 
     // 9. Equipment alarm outlines on SVG
     Object.entries(equipment).forEach(([eqId, info]) => {

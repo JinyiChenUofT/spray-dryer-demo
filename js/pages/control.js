@@ -21,6 +21,15 @@ const SEQ_GROUPS = {
   shutdown: ['PRODUCT_OFF', 'WATER_OFF', 'TRANSPORT_OFF', 'HEAT_OFF', 'AIR_OFF'],
 };
 
+const SOP_STARTUP_STEPS = [
+  { id: 'AIR_INTAKE_HEAT_ON', labelKey: 'sop.s1' },
+  { id: 'AIR_ON', labelKey: 'sop.s2' },
+  { id: 'HEAT_ON', labelKey: 'sop.s3' },
+  { id: 'TRANSPORT_ON', labelKey: 'sop.s4' },
+  { id: 'WATER_ON', labelKey: 'sop.s5' },
+  { id: 'PRODUCT_ON', labelKey: 'sop.s6' },
+];
+
 const FACEPLATE_DEFS = [
   // Group 1: Feed & HPP
   { key: 'feed_flow_kgh', pvKey: 'feed_flow_kgh', group: 'feed', tag: 'FIC-201', unit: 'kg/h', step: 50, digits: 0, fallbackMin: 1500, fallbackMax: 4200, autoLocked: true },
@@ -148,6 +157,33 @@ export class ControlPage {
           <span data-i18n="ctrl.hpp_trip_msg">${t('ctrl.hpp_trip_msg')}</span>
         </div>
         <button id="btn-hpp-reset" class="btn btn-danger" data-i18n="ctrl.hpp_reset_btn">${t('ctrl.hpp_reset_btn')}</button>
+      </div>
+
+      <!-- ===================== V0.4.1 VISUAL SOP BUTTON STARTUP STEPPER ===================== -->
+      <div class="sop-stepper-bar control-mode" id="ctrl-sop-stepper">
+        <div class="sop-stepper-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:12.5px;font-weight:700;color:var(--text-primary)" data-i18n="sop.bar_title">${t('sop.bar_title')}</span>
+            <span class="status-pill normal" id="ctrl-sop-phase-pill">${t('sop.prod_ready')}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button id="ctrl-btn-cold-start" class="btn btn-sm btn-amber" data-i18n="sop.cold_btn">${t('sop.cold_btn')}</button>
+            <button id="ctrl-btn-hot-prod" class="btn btn-sm btn-emerald" data-i18n="sop.hot_btn">${t('sop.hot_btn')}</button>
+          </div>
+        </div>
+        <div class="sop-stepper-track">
+          ${SOP_STARTUP_STEPS.map(
+            (st) => `
+            <button class="sop-step-btn st-END" data-seq-start="${st.id}" id="ctrl-sop-btn-${st.id}">
+              <div class="sop-step-title" data-i18n="${st.labelKey}">${t(st.labelKey)}</div>
+              <div class="sop-step-meta">
+                <span id="ctrl-sop-st-${st.id}">✓ END</span>
+              </div>
+              <div class="sop-step-reason hidden" id="ctrl-sop-rsn-${st.id}"></div>
+            </button>
+          `
+          ).join('')}
+        </div>
       </div>
 
       <!-- ===================== TOP SOP SEQUENCE CONTROL MATRIX ===================== -->
@@ -481,6 +517,26 @@ export class ControlPage {
   }
 
   _bindEvents() {
+    // Visual SOP Stepper Cold Startup (12°C) & Hot Production buttons
+    this.container.querySelector('#ctrl-btn-cold-start')?.addEventListener('click', async () => {
+      try {
+        await this.client.applyPreset('COLD_STANDBY');
+        await this.client.clockAction('play');
+        this.showToast(t('sop.cold_btn'), 'info');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
+    this.container.querySelector('#ctrl-btn-hot-prod')?.addEventListener('click', async () => {
+      try {
+        await this.client.applyPreset('HOT_PRODUCTION');
+        this.showToast(t('sop.hot_btn'), 'success');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    });
+
     // Quick Presets (HOT_PRODUCTION / COLD_STANDBY)
     this.container.querySelectorAll('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -734,8 +790,40 @@ export class ControlPage {
       }
     }
 
-    // Sequence Cards
+    // Visual SOP Stepper Sync
     const seqStates = seqs.states || {};
+    const isProd = phase === 'PRODUCTION' && !activeSeq;
+    const sopPhasePill = this.container.querySelector('#ctrl-sop-phase-pill');
+    if (sopPhasePill) {
+      sopPhasePill.textContent = isProd ? t('sop.prod_ready') : t(`phase.${phase}`) || phase;
+      sopPhasePill.className = `status-pill ${isProd ? 'normal' : phase === 'COLD_STANDBY' ? 'warning' : 'info'}`;
+    }
+    SOP_STARTUP_STEPS.forEach((step) => {
+      const stObj = seqStates[step.id] || { status: isProd ? 'END' : 'FREE' };
+      const st = stObj.status || 'FREE';
+      const btn = this.container.querySelector(`#ctrl-sop-btn-${step.id}`);
+      const meta = this.container.querySelector(`#ctrl-sop-st-${step.id}`);
+      const rsn = this.container.querySelector(`#ctrl-sop-rsn-${step.id}`);
+      if (btn) {
+        btn.className = `sop-step-btn st-${st}`;
+        btn.disabled = st === 'INTLOCK' || st === 'RUN';
+        const reasonTxt = pick(stObj, 'reason');
+        btn.title = reasonTxt || t(`seq.${step.id}`);
+      }
+      if (meta) {
+        if (st === 'END') meta.textContent = '✓ END';
+        else if (st === 'RUN') meta.textContent = `RUN ${fmt(seqs.active_progress_pct ?? 0, 0)}%`;
+        else if (st === 'FREE') meta.textContent = t('sop.cta_start');
+        else meta.textContent = '🔒 INTLOCK';
+      }
+      if (rsn) {
+        const reasonTxt = pick(stObj, 'reason');
+        rsn.textContent = reasonTxt || '';
+        rsn.classList.toggle('hidden', !(st === 'INTLOCK' && reasonTxt));
+      }
+    });
+
+    // Sequence Cards
     [...SEQ_GROUPS.startup, ...SEQ_GROUPS.online, ...SEQ_GROUPS.shutdown].forEach((seqId) => {
       const stObj = seqStates[seqId] || { status: 'FREE', interlock_ok: true };
       const st = stObj.status || 'FREE';

@@ -201,6 +201,7 @@ export class AlarmsPage {
             <th>${t('alm.col_param')}</th>
             <th>${t('alm.col_val')}</th>
             <th>${t('alm.col_lim')}</th>
+            <th>${t('alm.col_diag')}</th>
             <th>${t('alm.col_time')}</th>
             <th>${t('alm.col_status')}</th>
             <th>${t('alm.col_action')}</th>
@@ -210,6 +211,8 @@ export class AlarmsPage {
           ${list
             .map((a) => {
               const sc = this._sevClass(a.severity);
+              const detailTxt = pick(a, 'detail');
+              const guideTxt = pick(a, 'guidance');
               return `
                 <tr>
                   <td><span class="status-pill ${sc}">${escapeHtml(a.severity)}</span></td>
@@ -220,6 +223,10 @@ export class AlarmsPage {
                   </td>
                   <td class="mono" style="font-weight:700;color:${sc === 'critical' ? '#fca5a5' : 'var(--amber)'}">${fmt(a.value, 2)} ${escapeHtml(a.unit || '')}</td>
                   <td class="mono">${fmt(a.threshold, 2)} ${escapeHtml(a.unit || '')}</td>
+                  <td style="max-width:340px">
+                    ${detailTxt ? `<div class="alarm-diag-detail">${escapeHtml(detailTxt)}</div>` : '<span style="color:var(--text-muted)">—</span>'}
+                    ${guideTxt ? `<div class="alarm-diag-guide">💡 ${escapeHtml(guideTxt)}</div>` : ''}
+                  </td>
                   <td class="mono">${formatSimTime(a.raised_sim_time_s)}</td>
                   <td>
                     <span class="status-pill ${a.acknowledged ? 'muted' : 'warning'}">
@@ -270,6 +277,7 @@ export class AlarmsPage {
               <th>${t('alm.col_unit')}</th>
               <th>${t('alm.col_param')}</th>
               <th>${t('alm.col_val')}</th>
+              <th>${t('alm.col_diag')}</th>
               <th>${t('alm.col_raised')}</th>
               <th>${t('alm.col_cleared')}</th>
               <th>${t('alm.col_status')}</th>
@@ -280,12 +288,14 @@ export class AlarmsPage {
               .reverse()
               .map((a) => {
                 const sc = this._sevClass(a.severity);
+                const detailTxt = pick(a, 'detail');
                 return `
                   <tr>
                     <td><span class="status-pill ${sc}">${escapeHtml(a.severity)}</span></td>
                     <td>${escapeHtml(this._unitLabel(a.subsystem))}</td>
                     <td>${escapeHtml(pick(a, 'label') || a.tag)}</td>
                     <td class="mono">${fmt(a.value, 2)} ${escapeHtml(a.unit || '')}</td>
+                    <td style="max-width:300px;font-size:11.5px;color:var(--text-secondary)">${escapeHtml(detailTxt || '—')}</td>
                     <td class="mono">${formatSimTime(a.raised_sim_time_s)}</td>
                     <td class="mono">${a.cleared_sim_time_s != null ? formatSimTime(a.cleared_sim_time_s) : t('alm.still_active')}</td>
                     <td class="mono">${a.acknowledged ? t('alm.acked') : t('alm.unacked')}</td>

@@ -8,8 +8,229 @@
 
 import { EMBEDDED_CONFIG } from './embedded_config.js';
 
-const VERSION = '0.4.0-static';
+const VERSION = '0.4.1-static';
 const VALID_SPEEDS = new Set([1, 2, 5, 10]);
+
+const KNOWN_VALVES = [
+  'XV-101', 'XV-103', 'XV-501A/B',
+  'XV-201', 'XV-202', 'XV-211W',
+  'XV-201A', 'XV-202A', 'XV-201B', 'XV-202B',
+];
+
+function describeAlarmJs(tag, severity, value, threshold, unit) {
+  const v = Number(value).toFixed(2);
+  const lim = Number(threshold).toFixed(2);
+  const u = unit ? ` ${unit}` : '';
+  const isHi = ['HI', 'HIHI', 'TRIP'].includes(severity);
+
+  if (tag === 'exhaust_temp_c') {
+    return isHi
+      ? [
+          `Exhaust temp ${v}${u} exceeds ${severity} limit (${lim}${u}): scorching, browning, heat denaturation, and over-drying steam waste risk.`,
+          `排风温度 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：存在热变性褐变、焦粉及过干燥蒸汽浪费风险。`,
+          'Check concentrate starvation (tank level / XV-201/202), nozzle clogging, or reduce Main Inlet Air Temp SP / increase Feed Flow SP.',
+          '检查进料断流（平衡罐液位及 XV-201/202）、喷嘴堵塞情况，或适当下调主进风温度 SP / 提高进料量 SP。',
+        ]
+      : [
+          `Exhaust temp ${v}${u} fell below ${severity} limit (${lim}${u}): evaporative overload or heat loss causing severe chamber wall-wetting & high moisture.`,
+          `排风温度 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：蒸发超负荷或热量不足，极易引发主塔粘壁结垢及成品水分超标。`,
+          'Verify Main Steam valve XV-103 and Main Air Temp (TT-103), switch Exhaust Control to AUTO, or reduce Feed Flow SP immediately.',
+          '立即核查主蒸汽隔离阀 XV-103 与主进风温度（TT-103），将排风温控切至 AUTO 或迅速下调进料流量 SP。',
+        ];
+  }
+  if (tag === 'exhaust_rh_pct') {
+    return isHi
+      ? [
+          `Exhaust relative humidity ${v}${u} exceeds ${severity} limit (${lim}${u}): chamber air nearing saturation, driving wet-wall fouling and sticky powder.`,
+          `排风相对湿度 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：塔内湿空气趋近饱和，将引发粘壁与粉体发粘结块。`,
+          'Reduce Feed Flow SP or raise Main Inlet Air Temp SP; confirm Main Air Flow damper XV-101 is fully open.',
+          '降低进料流量 SP 或提高主进风温度 SP，并确认主进风阀 XV-101 处于全开状态。',
+        ]
+      : [
+          `Exhaust RH ${v}${u} below ${severity} limit (${lim}${u}): over-drying condition with excessive specific thermal energy.`,
+          `排风相对湿度 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：塔内过度干燥，单位能耗偏高。`,
+          'Gently increase Feed Flow SP or lower Main Air Temp SP toward optimal moisture target.',
+          '平稳微增进料量 SP 或略降主进风温度 SP，优化比能耗。',
+        ];
+  }
+  if (tag === 'dewpoint_margin_c') {
+    return [
+      `Exhaust dewpoint margin ${v}${u} dropped below ${severity} limit (${lim}${u}): high risk of moisture condensation in chamber cones, cyclones, and bag filter.`,
+      `排风露点裕度 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：塔锥、旋风及布袋除尘器存在严重结露糊袋风险。`,
+      'Cut Feed Flow SP immediately, verify XV-103 steam supply and Main Air Temp, and confirm Bag Filter bottom heater is ON.',
+      '立即减料，确认主蒸汽阀 XV-103 及主进风热量正常，并核查布袋底部防结露加热器运行状态。',
+    ];
+  }
+  if (tag === 'chamber_pressure_mbar') {
+    return isHi
+      ? [
+          `Chamber pressure ${v}${u} exceeds ${severity} limit (${lim}${u}): loss of negative draft (positive pressure -> powder blow-out & safety interlock hazard!).`,
+          `主塔压力 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：微负压丧失（正压运行将导致粉尘外逸及安全联锁风险！）。`,
+          'Check Stack Dampers XV-501A/B are OPEN, inspect Bag Filter ΔP (PDT-502) & enable Pulse Boost, and verify Exhaust Fan FN-501 VFD.',
+          '立即检查烟囱防雨风阀 XV-501A/B 是否开启、排查布袋压差（PDT-502）并开启脉冲强吹，核查排风机 FN-501 变频。',
+        ]
+      : [
+          `Chamber vacuum ${v}${u} dropped below ${severity} limit (${lim}${u}): excessive negative draft straining chamber shell & airlocks.`,
+          `主塔负压 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：负压过大将加剧塔体负荷与旋转阀漏风。`,
+          'Verify Main Air Intake Damper XV-101 is OPEN, check main air flow (FT-101), and verify Chamber Vacuum SP (PIC-301).',
+          '检查主进风风阀 XV-101 是否开启、核查主进风量（FT-101）及主塔微负压设定值（PIC-301）。',
+        ];
+  }
+  if (tag === 'powder_moisture_pct') {
+    return isHi
+      ? [
+          `Final powder moisture ${v}${u} exceeds ${severity} spec limit (${lim}${u}): product OFF-SPEC / rework risk and silo caking hazard.`,
+          `成品粉末水分 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：存在不合格返工及粉仓结块风险。`,
+          'Check Exhaust Temp (TT-301), SFB & VFB drying air temps/flows, and reduce Feed Flow SP if evaporative load is too high.',
+          '核查排风温度（TT-301）与 SFB/VFB 干燥段风温风量，若蒸发负荷过高请及时下调进料量 SP。',
+        ]
+      : [
+          `Final powder moisture ${v}${u} fell below ${severity} limit (${lim}${u}): over-dried powder causing yield loss and thermal stress.`,
+          `成品粉末水分 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：粉体过干燥导致产率损失及热损伤。`,
+          'Increase Feed Flow SP slightly or trim Main Air / SFB Air Temp SP to return moisture inside spec.',
+          '适当提高进料量 SP 或微降主进风 / SFB 进风温度，使水分回归合格带。',
+        ];
+  }
+  if (tag === 'powder_outlet_temp_c') {
+    return [
+      `Powder outlet temp ${v}${u} exceeds ${severity} limit (${lim}${u}): insufficient VFB Zone-D cooling risking fat oxidation & silo lump formation.`,
+      `出粉温度 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：VFB D 段冷却不足，易导致脂肪氧化与粉仓热结块。`,
+      'Increase VFB Total Air Flow SP (FIC-400) and verify VFB Zone-D Cooling Air Temp SP (TIC-403) & chilled water supply.',
+      '提高 VFB 总风量 SP（FIC-400），并核查 VFB D 段冷风温度 SP（TIC-403）及冷水供应。',
+    ];
+  }
+  if (tag === 'hpp_pressure_bar') {
+    if (severity === 'TRIP') {
+      return [
+        `HPP overpressure SAFETY TRIP active at ${v}${u} (trip limit ${lim}${u}): feed pump shut down to protect high-pressure manifold.`,
+        `高压泵超压安全联锁跳车（${v}${u}，跳车限值 ${lim}${u}）：系统已紧急停泵保护高压管汇。`,
+        'Open a clean standby nozzle lance (e.g., 7x_std or 6x_large), reduce Feed Flow SP, then click HPP Trip Reset.',
+        '请先开启备用干净喷枪（如 7x_std 或 6x_large）并下调进料量 SP，再点击高压泵跳车复位。',
+      ];
+    }
+    return isHi
+      ? [
+          `HPP pressure ${v}${u} exceeds ${severity} limit (${lim}${u}): partial nozzle clogging, high concentrate viscosity, or too few open lances (>=320 bar trips HPP).`,
+          `高压泵压力 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：可能发生喷嘴局部堵塞、料液粘度升高或开枪数不足（≥320 bar 将跳车）。`,
+          'Open a standby nozzle lance (switch 6x_std → 7x_std / 6x_large), enable Auto-Nozzle mode, or reduce Feed Flow SP.',
+          '立即开启备用喷枪（如切至 7x_std / 6x_large）、启用自动喷枪模式，或下调进料流量 SP 泄压。',
+        ]
+      : [
+          `HPP pressure ${v}${u} dropped below ${severity} limit (${lim}${u}): poor atomization / coarse droplets; possible closed tank outlet valve (XV-201/202) or excess open lances.`,
+          `高压泵压力 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：雾化变差、液滴偏粗；可能因平衡罐出口阀（XV-201/202）关闭或开枪数过多所致。`,
+          'Verify active tank outlet valve (XV-201/202) is OPEN, check feed flow & transfer pump discharge, or reduce open nozzle count.',
+          '检查运行平衡罐出口阀（XV-201/202）是否开启、核查进料流量与输送泵出口压力，或适当减少开枪支数。',
+        ];
+  }
+  if (tag === 'hpp_lube_oil_pressure_bar') {
+    return [
+      `Active HPP lube oil pressure ${v}${u} below ${severity} limit (${lim}${u}): crankshaft lubrication failure risk (<=1.5 bar trips HPP).`,
+      `运行高压泵润滑油压 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：曲轴润滑失效风险（≤1.5 bar 将触发联锁跳车）。`,
+      'Execute bumpless SWAP_HPP sequence immediately to transfer duty to the healthy standby HPP.',
+      '立即执行无扰动在线切泵顺控（SWAP_HPP），将进料负荷平稳切换至备用高压泵。',
+    ];
+  }
+  if (tag === 'main_air_temp_c') {
+    return isHi
+      ? [
+          `Main inlet air temp ${v}${u} exceeds ${severity} limit (${lim}${u}): risk of thermal scorching and heater over-temperature.`,
+          `主进风温度 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：存在过热焦粉及蒸汽加热器超温风险。`,
+          'Lower Main Inlet Air Temp SP (TIC-103) and inspect main steam ratio valves S1/S2.',
+          '下调主进风温度设定值（TIC-103）并检查主蒸汽比例阀 S1/S2 开度。',
+        ]
+      : [
+          `Main inlet air temp ${v}${u} dropped below ${severity} limit (${lim}${u}): steam supply loss or XV-103 closed starving chamber evaporative capacity.`,
+          `主进风温度 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：主蒸汽不足或 XV-103 关闭，主塔蒸发能力急剧下降。`,
+          'Verify Main Steam Isolation Valve XV-103 is OPEN and HP steam header pressure (PT-103); reduce Feed Flow SP to prevent wall wetting.',
+          '立即确认主蒸汽隔离阀 XV-103 已开启并检查高压蒸汽母管压力；同步下调进料量 SP 防止塔内粘壁。',
+        ];
+  }
+  if (tag === 'vfb_air_flow_total_kgh') {
+    return [
+      `VFB total air flow ${v}${u} dropped below ${severity} limit (${lim}${u}): under-fluidization in VFB Zones A–D causing wet/hot powder discharge.`,
+      `VFB 总风量 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：流化床 A–D 段流化不良，导致出粉水分与粉温升高。`,
+      'Increase VFB Total Air Flow SP (FIC-400) and verify VFB fans & dampers are healthy.',
+      '提高 VFB 总风量 SP（FIC-400），并检查 VFB 各段风机及风门运行状态。',
+    ];
+  }
+  if (tag === 'atomization_index') {
+    return [
+      `Atomization quality index ${v}${u} fell below ${severity} limit (${lim}${u}): coarse spray droplets increasing chamber exit moisture & wall-buildup risk.`,
+      `雾化质量指数 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：雾滴偏粗将导致一段水分升高与粘壁风险。`,
+      'Check HPP pressure (PT-242), inspect for nozzle clogging, and match open nozzle lances to current feed rate.',
+      '核查高压泵压力（PT-242）、排查喷嘴堵塞，并使开启喷枪支数与当前进料量相匹配。',
+    ];
+  }
+  if (tag === 'sfb_temp_diff_c') {
+    return [
+      `SFB bed temp differential ΔT ${v}${u} exceeds ${severity} limit (${lim}${u}): wet-bed slumping / poor fluidization risk inside Static Fluid Bed.`,
+      `SFB 床层上下温差 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：静态流化床存在湿床板结与流化不良风险。`,
+      'Increase SFB Air Temp/Flow SP (TIC-302 / FIC-302) and raise Chamber Exhaust Temp by trimming Feed Flow SP.',
+      '适当提高 SFB 进风温度与风量（TIC-302 / FIC-302），并下调进料量提高主塔排风温度。',
+    ];
+  }
+  if (tag === 'active_tank_level_pct') {
+    return isHi
+      ? [
+          `Active balance tank level ${v}${u} exceeds ${severity} limit (${lim}${u}): concentrate tank overflow risk.`,
+          `运行平衡罐液位 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：存在浓缩料液溢罐风险。`,
+          'Close upstream EVA inflow valve (XV-201A/B or XV-202A/B) or coordinate evaporator discharge rate.',
+          '关闭上游蒸发器进料阀（XV-201A/B 或 XV-202A/B）或协调降低蒸发器来料速率。',
+        ]
+      : [
+          `Active balance tank level ${v}${u} fell below ${severity} limit (${lim}${u}): tank running dry (<=6% auto-triggers Product Off!).`,
+          `运行平衡罐液位 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：平衡罐即将抽空（≤6% 将自动触发停料切水！）。`,
+          'Check upstream EVA inflow valves (XV-201A/B, XV-202A/B) or execute FEED_SHIFT_INITIAL → FEED_SHIFT_ON to swap to standby tank.',
+          '检查上游蒸发器进料阀（XV-201A/B、XV-202A/B），或依次执行切罐准备（FEED_SHIFT_INITIAL）与在线切罐（FEED_SHIFT_ON）。',
+        ];
+  }
+  if (tag === 'duplex_filter_dp_bar') {
+    return [
+      `Duplex strainer ΔP ${v}${u} exceeds ${severity} limit (${lim}${u}): fouled filter basket restricting HPP suction and risking cavitation.`,
+      `双联过滤器压差 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：滤篮堵塞限制高压泵吸入，存在气蚀风险。`,
+      'Switch duplex strainer to clean standby basket and inspect concentrate solids / gel lumps.',
+      '切换双联过滤器至备用干净滤篮，并排查来料固含量与蛋白结块情况。',
+    ];
+  }
+  if (tag === 'bagfilter_dp_mbar') {
+    return [
+      `Bag filter ΔP ${v}${u} exceeds ${severity} limit (${lim}${u}): filter bag blinding choking exhaust draft and driving chamber pressure positive.`,
+      `布袋除尘器压差 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：滤袋糊袋堵塞将憋压导致主塔转为正压。`,
+      'Enable Bag Filter Pulse Boost immediately, verify pulse air pressure (PT-503) & BF hammers (HM-502), and trim Main Air / Feed flow.',
+      '立即开启布袋脉冲强吹，核查反吹气压（PT-503）与布袋气锤（HM-502），并适当下调主进风量与进料量。',
+    ];
+  }
+  if (tag === 'bagfilter_pulse_air_bar') {
+    return [
+      `Bag filter pulse-jet air ${v}${u} dropped below ${severity} limit (${lim}${u}): insufficient compressed air for bag cleaning -> rapid ΔP buildup.`,
+      `布袋反吹气压 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：脉冲清灰气源不足，将导致布袋压差迅速攀升。`,
+      'Enable Bag Filter Pulse Boost (backup air header) and raise Pulse Air SP (PIC-503) above 4.8 bar.',
+      '立即启用布袋脉冲强吹（备用气源）并将反吹气压设定值（PIC-503）调至 4.8 bar 以上。',
+    ];
+  }
+  if (tag === 'bagfilter_bottom_temp_c') {
+    return [
+      `Bag filter hopper temp ${v}${u} below ${severity} limit (${lim}${u}): condensation & wet powder caking risk in filter bottom hopper.`,
+      `布袋底部温度 ${v}${u} 低于 ${severity} 限值（${lim}${u}）：布袋灰斗存在结露与湿粉板结风险。`,
+      'Verify Bag Filter bottom anti-condensation heater & circulation fan are running and check exhaust temperature.',
+      '核查布袋底部防结露电加热器与循环风机运行状态，并检查系统排风温度。',
+    ];
+  }
+  if (tag === 'fines_line_a_pressure_mbar') {
+    return [
+      `Fines Line A pressure ${v}${u} exceeds ${severity} limit (${lim}${u}): pneumatic fines conveying line plugging risk.`,
+      `细粉回流 A 线压力 ${v}${u} 超过 ${severity} 限值（${lim}${u}）：气力输送细粉管线存在堵管风险。`,
+      'Divert Fines Line A to VFB-D per SOP, inspect Roots blower BL-501A, and check cyclone rotary valves.',
+      '按 SOP 将细粉 A 线切往 VFB-D 出口，检查罗茨风机 BL-501A 及旋风旋转阀。',
+    ];
+  }
+  return [
+    `Process value ${v}${u} is ${isHi ? 'above' : 'below'} ${severity} limit (${lim}${u}).`,
+    `当前工艺值 ${v}${u} ${isHi ? '高于' : '低于'} ${severity} 报警限值（${lim}${u}）。`,
+    'Inspect related equipment telemetry and adjust setpoints smoothly per SOP.',
+    '请检查对应工段仪表趋势，并按 SOP 平稳调整设定值。',
+  ];
+}
 
 // V0.4 Read-Only OPC UA 18-Tag Mapping
 const OPCUA_ENDPOINT_TEMPLATE = 'opc.tcp://<plant-historian>:4840/msd-dryer';
@@ -1469,6 +1690,19 @@ class LocalSimulatorRuntime {
     this.sifter2Running = false;
     this.exhaustFanVfdPct = Number(this.profile.recovery_train.exhaust_stack.nominal_vfd_pct);
 
+    this.manualValves = {
+      'XV-101': true,
+      'XV-103': true,
+      'XV-501A/B': true,
+      'XV-201': this.activeTank === 1,
+      'XV-202': this.activeTank === 2,
+      'XV-211W': false,
+      'XV-201A': false,
+      'XV-202A': false,
+      'XV-201B': this.activeTank === 1,
+      'XV-202B': this.activeTank === 2,
+    };
+
     const tk1Lvl = standbyTankLevelPct != null ? Number(standbyTankLevelPct) : Number(ft.balance_tanks.tank_1.hot_standby_level_pct);
     const tk2Lvl = Number(this.profile.nominal_setpoints.balance_tank_level_pct);
     this.tankLevels = { 1: tk1Lvl, 2: tk2Lvl };
@@ -1593,6 +1827,7 @@ class LocalSimulatorRuntime {
     this.sifter1Running = false;
     this.sifter2Running = false;
     this.exhaustFanVfdPct = 0.0;
+    this.manualValves = Object.fromEntries(KNOWN_VALVES.map((v) => [v, false]));
 
     for (const h of Object.values(this.hammers)) {
       h.enabled = false;
@@ -2326,6 +2561,8 @@ class LocalSimulatorRuntime {
     } else if (seq === 'AIR_ON') {
       this.intakeDamperOpen = true;
       this.stackDampersOpen = true;
+      this.manualValves['XV-101'] = true;
+      this.manualValves['XV-501A/B'] = true;
       this.bfBottomHeaterRunning = true;
       this.bfBottomFanRunning = true;
       const bfNom = Number(this.profile.recovery_train.bag_filter.nominal_bottom_temp_c);
@@ -2346,6 +2583,7 @@ class LocalSimulatorRuntime {
       }
     } else if (seq === 'HEAT_ON') {
       this.mainSteamIsoOpen = true;
+      this.manualValves['XV-103'] = true;
       if (this.channels.main_air_temp_c.value >= 110 || frac >= 0.5) {
         this.vfbHeatEnabled = true;
         this.heatRecoveryPumpRunning = true;
@@ -2365,6 +2603,7 @@ class LocalSimulatorRuntime {
       this.activeLine = this.selected.use_line;
       this.activeHpp = this.selected.use_hpp;
       this.waterSupplyValveOpen = true;
+      this.manualValves['XV-211W'] = true;
       this.feedMedium = 'WATER';
       this.transferPumpRunning[this.activeLine] = true;
       this.transferPumpBar[this.activeLine] = roundN(4.2 * Math.min(1, frac * 2.5), 2);
@@ -2385,11 +2624,19 @@ class LocalSimulatorRuntime {
     } else if (seq === 'PRODUCT_ON') {
       this.feedMedium = 'PRODUCT';
       this.waterSupplyValveOpen = frac < 0.35;
+      this.manualValves['XV-211W'] = this.waterSupplyValveOpen;
+      this.manualValves['XV-201'] = this.activeTank === 1;
+      this.manualValves['XV-202'] = this.activeTank === 2;
+      this.manualValves['XV-201B'] = this.activeTank === 1 && this.activeEva === 1;
+      this.manualValves['XV-202B'] = this.activeTank === 2 && this.activeEva === 1;
+      this.manualValves['XV-201A'] = this.activeTank === 1 && this.activeEva === 2;
+      this.manualValves['XV-202A'] = this.activeTank === 2 && this.activeEva === 2;
       this.tankAgitators[this.activeTank] = true;
       const targetCnt = frac < 0.35 ? 4 : frac < 0.65 ? 5 : 6;
       this._setSymmetricalLances(this.activeLine, targetCnt);
       if (completed) {
         this.waterSupplyValveOpen = false;
+        this.manualValves['XV-211W'] = false;
         this.setpoints.nozzle_config = '6x_std';
         this._setSymmetricalLances(this.activeLine, 6);
         this.phase = 'PRODUCTION';
@@ -2414,6 +2661,12 @@ class LocalSimulatorRuntime {
       this.activeLine = newTank;
       this.selected.use_tank = newTank;
       this.selected.use_line = newTank;
+      this.manualValves['XV-201'] = newTank === 1;
+      this.manualValves['XV-202'] = newTank === 2;
+      this.manualValves['XV-201B'] = newTank === 1 && this.activeEva === 1;
+      this.manualValves['XV-202B'] = newTank === 2 && this.activeEva === 1;
+      this.manualValves['XV-201A'] = newTank === 1 && this.activeEva === 2;
+      this.manualValves['XV-202A'] = newTank === 2 && this.activeEva === 2;
       this._setSymmetricalLances(newTank, openCnt);
       this.transferPumpRunning[oldTank] = false;
       this.transferPumpBar[oldTank] = 0;
@@ -2458,17 +2711,22 @@ class LocalSimulatorRuntime {
       }
     } else if (seq === 'PRODUCT_OFF') {
       this.waterSupplyValveOpen = true;
+      this.manualValves['XV-211W'] = true;
+      this.manualValves['XV-201'] = false;
+      this.manualValves['XV-202'] = false;
       this.feedMedium = 'WATER';
       this.finesDivert = { line_a: 'VFB', line_b: 'VFB', line_c: 'VFB' };
       this._setSymmetricalLances(this.activeLine, frac < 0.35 ? 5 : frac < 0.7 ? 4 : 3);
       if (completed) this.phase = 'WATER_RUN';
     } else if (seq === 'WATER_OFF') {
       this.mainSteamIsoOpen = false;
+      this.manualValves['XV-103'] = false;
       this.vfbHeatEnabled = false;
       if (frac >= 0.5) this._setSymmetricalLances(this.activeLine, 1);
       if (completed) {
         this.lances = { 1: Array(8).fill(false), 2: Array(8).fill(false) };
         this.waterSupplyValveOpen = false;
+        this.manualValves['XV-211W'] = false;
         this.feedMedium = 'NONE';
         this.hppRunning[this.activeHpp] = false;
         this.hppLubeRunning[this.activeHpp] = false;
@@ -2491,6 +2749,7 @@ class LocalSimulatorRuntime {
       this.phase = 'TRANSPORT_STOPPED';
     } else if (seq === 'HEAT_OFF') {
       this.mainSteamIsoOpen = false;
+      this.manualValves['XV-103'] = false;
       this.vfbHeatEnabled = false;
       this.heatRecoveryPumpRunning = false;
       if (completed) this.phase = 'HEAT_STOPPED';
@@ -2503,6 +2762,8 @@ class LocalSimulatorRuntime {
       this.fanRoomFanRunning = false;
       this.stackDampersOpen = false;
       this.intakeDamperOpen = false;
+      this.manualValves['XV-501A/B'] = false;
+      this.manualValves['XV-101'] = false;
       this.bfBottomHeaterRunning = true;
       this.bfBottomFanRunning = true;
       this.phase = 'COLD_STANDBY';
@@ -2646,13 +2907,19 @@ class LocalSimulatorRuntime {
 
     let targetFeedFlow = 0;
     if (this.hppTripped) targetFeedFlow = 0;
-    else if (inProduction && this.seqActive !== 'PRODUCT_OFF') targetFeedFlow = Math.max(0, this.actuatorCmds.feed_flow_kgh + inj.feed_flow_bias);
-    else if (this.seqActive === 'PRODUCT_ON') targetFeedFlow = 1800 + (this.seqProgressPct / 100) * (sp.feed_flow_kgh - 1800);
+    else if (inProduction && this.seqActive !== 'PRODUCT_OFF') {
+      const actTkValve = this.activeTank === 1 ? 'XV-201' : 'XV-202';
+      targetFeedFlow = this.manualValves?.[actTkValve] === false ? 150.0 : Math.max(0, this.actuatorCmds.feed_flow_kgh + inj.feed_flow_bias);
+    } else if (this.seqActive === 'PRODUCT_ON') targetFeedFlow = 1800 + (this.seqProgressPct / 100) * (sp.feed_flow_kgh - 1800);
     else if (this.seqActive === 'WATER_ON') targetFeedFlow = 1800 * Math.max(0, (this.seqProgressPct / 100 - 0.2) / 0.8);
     else if (this.phase === 'WATER_RUN' || this.seqActive === 'PRODUCT_OFF') targetFeedFlow = 1800;
 
     const tIn = this.intakeTempC;
-    const targetMainFlow = this.mainIntakeFanRunning ? this.actuatorCmds.main_air_flow_kgh : 0;
+    const targetMainFlow = this.mainIntakeFanRunning
+      ? this.manualValves?.['XV-101'] === false
+        ? 0.15 * Number(this.profile.nominal_setpoints.main_air_flow_kgh)
+        : this.actuatorCmds.main_air_flow_kgh
+      : 0;
     const targetSfbFlow = this.mainIntakeFanRunning && this.sfbFanRunning ? this.actuatorCmds.sfb_air_flow_kgh : 0;
     const targetVfbFlow = this.vfbFansRunning
       ? Math.max(1500, this.actuatorCmds.vfb_air_flow_total_kgh * inj.vfb_flow_factor + inj.vfb_air_flow_offset)
@@ -2660,12 +2927,18 @@ class LocalSimulatorRuntime {
 
     let targetMainTemp = tIn;
     let targetSfbTemp = tIn;
-    if (this.mainSteamIsoOpen && this.mainIntakeFanRunning) {
+    if (this.mainSteamIsoOpen && this.manualValves?.['XV-103'] !== false && this.mainIntakeFanRunning) {
       let baseMainT = 165.0;
       if (inProduction) baseMainT = this.actuatorCmds.main_air_temp_c;
       else if (this.seqActive === 'PRODUCT_ON') baseMainT = 165.0 + (this.seqProgressPct / 100) * (this.actuatorCmds.main_air_temp_c - 165.0);
       targetMainTemp = Math.max(120, baseMainT + inj.main_air_temp_offset);
       targetSfbTemp = this.actuatorCmds.sfb_air_temp_c;
+    } else {
+      targetMainTemp =
+        this.heatRecoveryPumpRunning && this.mainIntakeFanRunning
+          ? Math.max(tIn, Math.min(45.0, Number(this.airTrainState?.heat_recovery_out_temp_c ?? 45.0)))
+          : tIn;
+      targetSfbTemp = inProduction && this.sfbFanRunning ? this.actuatorCmds.sfb_air_temp_c : tIn;
     }
 
     const feedFlowAct = this.channels.feed_flow_kgh.step(targetFeedFlow, dt);
@@ -2722,7 +2995,13 @@ class LocalSimulatorRuntime {
     } else {
       this.exhaustFanVfdPct = 0;
     }
-    const pChStar = this._computeChamberVacuumMbar(mainAirFlowAct + sfbAirFlowAct, bfDpAct, this.exhaustFanVfdPct, this.exhaustFanRunning);
+    let pChStar = this._computeChamberVacuumMbar(mainAirFlowAct + sfbAirFlowAct, bfDpAct, this.exhaustFanVfdPct, this.exhaustFanRunning);
+    if (this.manualValves?.['XV-501A/B'] === false && (this.exhaustFanRunning || this.mainIntakeFanRunning)) {
+      pChStar = Math.max(1.85, pChStar + 3.2);
+    }
+    if (this.manualValves?.['XV-101'] === false && this.exhaustFanRunning && this.manualValves?.['XV-501A/B'] !== false) {
+      pChStar -= 0.75;
+    }
     this.channels.chamber_pressure_mbar.step(pChStar, dt);
 
     // HPP hydraulics, auto-nozzle & safety interlocks
@@ -2823,8 +3102,11 @@ class LocalSimulatorRuntime {
     for (const idx of [1, 2]) {
       const cut = clip(idx === 1 ? inj.tank_1_inflow_cut : inj.tank_2_inflow_cut, 0, 1);
       const supplying = idx === this.activeTank && this.feedMedium === 'PRODUCT' && inProduction && !this.hppTripped;
+      const inflowOpen = idx === 1
+        ? Boolean(this.manualValves?.['XV-201A'] || this.manualValves?.['XV-201B'])
+        : Boolean(this.manualValves?.['XV-202A'] || this.manualValves?.['XV-202B']);
       const qOut = supplying ? feedFlowAct : 0;
-      const qIn = supplying ? qOut * (1 - cut) : 0;
+      const qIn = supplying ? (inflowOpen ? qOut * (1 - cut) : 0) : (inflowOpen && inProduction ? 2400 * (1 - cut) : 0);
       this.tankInflowsKgh[idx] = qIn;
       if (Math.abs(qIn - qOut) > 1e-6) {
         const dLvl = ((qIn - qOut) / (capKg * 3600)) * 100 * this.TANK_DRAIN_TRAINING_SCALE * dt;
@@ -3268,6 +3550,9 @@ class LocalSimulatorRuntime {
       outside_temp_c: roundN(this.outsideTempC, 2),
       intake_temp_c: roundN(tIn, 2),
       intake_damper_open: this.intakeDamperOpen,
+      xv101_open: Boolean(this.manualValves?.['XV-101'] ?? this.intakeDamperOpen),
+      xv103_open: Boolean(this.manualValves?.['XV-103'] ?? this.mainSteamIsoOpen),
+      xv501_open: Boolean(this.manualValves?.['XV-501A/B'] ?? this.stackDampersOpen),
       preheater_running: this.preheaterRunning,
       preheater_valve_pct: roundN(this.preheaterValvePct, 1),
       fan_room_fan_running: this.fanRoomFanRunning,
@@ -3305,6 +3590,8 @@ class LocalSimulatorRuntime {
       const flCfg = idx === 1 ? ftCfg.duplex_strainers.flt_1 : ftCfg.duplex_strainers.flt_2;
       const hpCfg = idx === 1 ? ftCfg.hpp_pumps.hpp_1 : ftCfg.hpp_pumps.hpp_2;
 
+      const tkValveKey = idx === 1 ? 'XV-201' : 'XV-202';
+      const tkValveOpen = Boolean(this.manualValves?.[tkValveKey]);
       const isActTank = idx === this.activeTank && this.feedMedium === 'PRODUCT' && this.phase === 'PRODUCTION';
       const tkStatus = isActTank ? 'IN_USE' : this.tankLevels[idx] > 10 ? 'STANDBY' : 'IDLE';
       tanks[k] = {
@@ -3313,14 +3600,15 @@ class LocalSimulatorRuntime {
         status: tkStatus,
         agitator_running: this.tankAgitators[idx],
         agitator_vfd_pct: roundN(this.tankAgitators[idx] ? tkCfg.nominal_agitator_vfd_pct : 0, 1),
-        outlet_valve_open: isActTank,
+        outlet_valve_open: tkValveOpen,
         cip_spray_active: false,
         inflow_kgh: roundN(this.tankInflowsKgh[idx] * scale, 1),
       };
 
       const isActLine = idx === this.activeLine;
       const fpRun = this.transferPumpRunning[idx];
-      const fpBar = fpRun ? this.transferPumpBar[idx] : 0;
+      const starved = isActLine && this.phase === 'PRODUCTION' && this.feedMedium === 'PRODUCT' && !tkValveOpen;
+      const fpBar = fpRun ? (starved ? 0.85 : this.transferPumpBar[idx]) : 0;
       transferPumps[k] = {
         tag: fpCfg.tag,
         running: fpRun,
@@ -3758,6 +4046,7 @@ class LocalSimulatorRuntime {
         }
       } else {
         const [newSev, threshold] = res;
+        const [detEn, detZh, guidEn, guidZh] = describeAlarmJs(tag, newSev, val, threshold, spec.unit || '');
         if (!cur || cur.severity !== newSev) {
           let wasAcked = false;
           if (cur) {
@@ -3782,6 +4071,10 @@ class LocalSimulatorRuntime {
             cleared_sim_time_s: null,
             acked_sim_time_s: wasAcked ? roundN(simT, 1) : null,
             wall_timestamp: utcNowIso(),
+            detail_en: detEn,
+            detail_zh: detZh,
+            guidance_en: guidEn,
+            guidance_zh: guidZh,
           };
           this.activeAlarmsByTag[tag] = rec;
           this.alarmHistory.push(rec);
@@ -3794,6 +4087,10 @@ class LocalSimulatorRuntime {
           );
         } else {
           cur.value = roundN(val, 2);
+          cur.detail_en = detEn;
+          cur.detail_zh = detZh;
+          cur.guidance_en = guidEn;
+          cur.guidance_zh = guidZh;
         }
       }
     }
@@ -4769,6 +5066,27 @@ class LocalSimulatorRuntime {
     return this.getStateSnapshot();
   }
 
+  applyValveControl(valveId, isOpen) {
+    if (!KNOWN_VALVES.includes(valveId)) {
+      throw new Error(`Unknown valve_id '${valveId}'. Valid valves: ${KNOWN_VALVES.join(', ')}`);
+    }
+    const val = Boolean(isOpen);
+    this.manualValves[valveId] = val;
+    if (valveId === 'XV-101') this.intakeDamperOpen = val;
+    else if (valveId === 'XV-103') this.mainSteamIsoOpen = val;
+    else if (valveId === 'XV-501A/B') this.stackDampersOpen = val;
+    else if (valveId === 'XV-211W') this.waterSupplyValveOpen = val;
+    this._rebuildV02Subsystems();
+    this._logEvent(
+      'OPERATOR',
+      'VALVE_TOGGLE',
+      `Valve ${valveId} ${val ? 'OPENED' : 'CLOSED'}`,
+      `手动${val ? '开启' : '关闭'}阀门 ${valveId}`,
+      { valve_id: valveId, open: val, valves: { ...this.manualValves } }
+    );
+    return this.getStateSnapshot();
+  }
+
   runCalibration(payload = {}) {
     const res = runCalibrationJs(this.baseProfile, payload || {});
     this.lastCalibrationResult = res;
@@ -4876,6 +5194,7 @@ class LocalSimulatorRuntime {
         active_faults: { ...this.instructorFaults },
       },
       copilot: deepClone(this.copilotState),
+      valves: { ...this.manualValves },
       air_train: deepClone(this.airTrainState),
       feed_train: deepClone(this.feedTrainState),
       chamber_sfb: deepClone(this.chamberSfbState),
@@ -5136,6 +5455,12 @@ export class ScadaClient {
 
   async triggerAlarmTest() {
     const snap = this.runtime.triggerAlarmTest();
+    this._emitState(snap);
+    return snap;
+  }
+
+  async setValve(valve_id, open) {
+    const snap = this.runtime.applyValveControl(valve_id, Boolean(open));
     this._emitState(snap);
     return snap;
   }

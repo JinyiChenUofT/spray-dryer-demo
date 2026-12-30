@@ -3317,6 +3317,192 @@ html[data-theme="classic"] .advisory-card.OPTIMIZE {
 }
 
 /* ==========================================================================
+   V0.4.1 Operator UX: Clickable Valves, TT-301 Hero Block, SOP Stepper & Alarms
+   ========================================================================== */
+.pid-valve {
+  cursor: pointer;
+  transition: filter 0.14s ease, opacity 0.14s ease;
+}
+.pid-valve:hover {
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.85));
+}
+
+.fines-divert-pill {
+  cursor: pointer;
+  transition: filter 0.14s ease;
+}
+.fines-divert-pill:hover rect {
+  stroke: #38bdf8 !important;
+  fill: rgba(56, 189, 248, 0.22) !important;
+}
+
+/* TT-301A / TT-301B Exhaust Hero Instrumentation Block */
+.exhaust-hero-box {
+  transition: stroke 0.2s, filter 0.2s;
+}
+.exhaust-hero-group.alarm-warning .exhaust-hero-box {
+  stroke: #f59e0b !important;
+  stroke-width: 2.4 !important;
+  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55));
+}
+.exhaust-hero-group.alarm-critical .exhaust-hero-box {
+  stroke: #ef4444 !important;
+  stroke-width: 2.6 !important;
+  animation: pulse-dot 0.9s ease-in-out infinite;
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.7));
+}
+html[data-theme="classic"] .exhaust-hero-box {
+  fill: #132236 !important;
+  stroke: #0284c7 !important;
+}
+html[data-theme="classic"] .exhaust-hero-hdr {
+  fill: #1e3a5f !important;
+}
+html[data-theme="classic"] .exhaust-hero-tile {
+  fill: #0b1320 !important;
+  stroke: #334e68 !important;
+}
+
+/* SOP Button Startup Stepper (Page 01 compact & Page 03 full) */
+.sop-stepper-bar {
+  border-bottom: 1px solid var(--border);
+  background: #101a27;
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sop-stepper-bar.control-mode {
+  border: 1px solid var(--cyan-border);
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: #101c2b;
+}
+.sop-stepper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sop-stepper-track {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  align-items: stretch;
+}
+.sop-step-btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, box-shadow 0.16s;
+  min-width: 0;
+}
+.sop-step-btn:disabled {
+  cursor: not-allowed;
+}
+.sop-step-btn.st-END {
+  background: var(--emerald-dim);
+  border-color: var(--emerald-border);
+}
+.sop-step-btn.st-RUN {
+  background: var(--cyan-dim);
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+.sop-step-btn.st-FREE {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.32);
+  animation: sop-pulse-glow 1.8s ease-in-out infinite;
+}
+.sop-step-btn.st-FREE:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+.sop-step-btn.st-INTLOCK {
+  opacity: 0.56;
+  background: var(--bg-inset);
+}
+@keyframes sop-pulse-glow {
+  0%, 100% { box-shadow: 0 0 4px rgba(56, 189, 248, 0.28); }
+  50% { box-shadow: 0 0 12px rgba(56, 189, 248, 0.65); }
+}
+
+.sop-step-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+.sop-step-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.sop-step-btn.st-END .sop-step-meta { color: var(--emerald); }
+.sop-step-btn.st-FREE .sop-step-meta { color: var(--cyan); }
+.sop-step-btn.st-RUN .sop-step-meta { color: var(--cyan); }
+.sop-step-btn.st-INTLOCK .sop-step-meta { color: var(--amber); }
+
+.sop-step-reason {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Alarm Diagnostic Description & Guidance */
+.alarm-diag-detail {
+  font-size: 11.5px;
+  color: var(--text-primary);
+  line-height: 1.38;
+}
+.alarm-diag-guide {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--cyan);
+  line-height: 1.35;
+}
+
+html[data-theme="classic"] .sop-stepper-bar,
+html[data-theme="classic"] .sop-stepper-bar.control-mode {
+  background: #e6edf5;
+  border-color: #9fb3c8;
+}
+html[data-theme="classic"] .sop-step-btn {
+  background: #ffffff;
+  border-color: #b6c2cf;
+}
+html[data-theme="classic"] .sop-step-btn.st-END {
+  background: #ecfdf5;
+  border-color: #34d399;
+}
+html[data-theme="classic"] .sop-step-btn.st-FREE {
+  background: #e0f2fe;
+  border-color: #0284c7;
+}
+html[data-theme="classic"] .sop-step-btn.st-INTLOCK {
+  background: #edf1f5;
+}
+html[data-theme="classic"] .alarm-diag-guide {
+  color: #0369a1;
+}
+
+/* ==========================================================================
    Responsive Adjustments for 1280x800 and 1440x900 viewports
    ========================================================================== */
 @media (max-width: 1460px) {

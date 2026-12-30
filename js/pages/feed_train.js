@@ -245,10 +245,13 @@ export class FeedTrainPage {
                 <text x="66" y="57" fill="#c084fc" font-size="9.5" font-weight="700" text-anchor="middle" class="mono">CIP</text>
                 <text id="ft-cip-st" x="66" y="78" fill="#647b96" font-size="8.5" text-anchor="middle" class="mono">IDLE</text>
 
-                <!-- WS Header Badge -->
-                <rect x="34" y="92" width="64" height="22" rx="3" fill="rgba(56,189,248,0.14)" stroke="#38bdf8"/>
-                <text x="66" y="107" fill="#38bdf8" font-size="9.5" font-weight="700" text-anchor="middle" class="mono">WS</text>
-                <text id="ft-ws-st" x="112" y="107" fill="#647b96" font-size="8.5" class="mono">CLOSED</text>
+                <!-- Clickable Water Supply Flush Valve XV-211W -->
+                <g class="pid-valve" data-valve-id="XV-211W" id="ft-valve-XV-211W">
+                  <title>XV-211W (WS) — ${t('ov.valve_tip')}</title>
+                  <rect id="ft-xv211w-box" x="34" y="90" width="128" height="26" rx="3" fill="rgba(239,68,68,0.16)" stroke="#ef4444" stroke-width="1.2"/>
+                  <text x="44" y="107" fill="#38bdf8" font-size="9" font-weight="700" class="mono">XV-211W · WS</text>
+                  <text id="ft-ws-st" x="154" y="107" fill="#fca5a5" font-size="8.5" font-weight="700" text-anchor="end" class="mono">CLOSED</text>
+                </g>
 
                 <!-- EVA 2 / EVA 1 Source Pills -->
                 <rect id="ft-eva2-bg" x="518" y="38" width="80" height="24" rx="3" fill="#1a2433" stroke="#475569"/>
@@ -257,17 +260,20 @@ export class FeedTrainPage {
                 <rect id="ft-eva1-bg" x="518" y="76" width="80" height="24" rx="3" fill="#182a20" stroke="#10b981"/>
                 <text id="ft-eva1-txt" x="558" y="92" fill="#10b981" font-size="9.5" font-weight="700" text-anchor="middle" class="mono">◀ EVA 1</text>
 
-                <!-- Automated Changeover Valve Cluster Indicators -->
+                <!-- Clickable Automated Changeover Valve Cluster (XV-201A / XV-202A / XV-201B / XV-202B) -->
                 ${[
-                  { id: 'v1', x: 254, y: 50, lbl: 'XV-201A' },
-                  { id: 'v2', x: 402, y: 50, lbl: 'XV-202A' },
-                  { id: 'v3', x: 254, y: 88, lbl: 'XV-201B' },
-                  { id: 'v4', x: 402, y: 88, lbl: 'XV-202B' },
+                  { id: 'XV-201A', x: 254, y: 50 },
+                  { id: 'XV-202A', x: 402, y: 50 },
+                  { id: 'XV-201B', x: 254, y: 88 },
+                  { id: 'XV-202B', x: 402, y: 88 },
                 ]
                   .map(
                     (v) => `
-                  <rect id="ft-mat-${v.id}" x="${v.x - 16}" y="${v.y - 8}" width="32" height="16" rx="2" fill="#182433" stroke="#475569"/>
-                  <text x="${v.x}" y="${v.y + 3}" fill="#8da2bc" font-size="7.5" text-anchor="middle" class="mono">${v.lbl}</text>
+                  <g class="pid-valve" data-valve-id="${v.id}" id="ft-valve-${v.id}">
+                    <title>${v.id} — ${t('ov.valve_tip')}</title>
+                    <rect id="ft-mat-${v.id}" x="${v.x - 24}" y="${v.y - 10}" width="48" height="20" rx="3" fill="#182433" stroke="#475569" stroke-width="1.3"/>
+                    <text id="ft-mat-txt-${v.id}" x="${v.x}" y="${v.y + 3}" fill="#e6edf5" font-size="7.5" font-weight="700" text-anchor="middle" class="mono">${v.id}</text>
+                  </g>
                 `
                   )
                   .join('')}
@@ -325,9 +331,13 @@ export class FeedTrainPage {
                   <text id="ft-tk1-lvl" x="254" y="285" fill="#e6edf5" font-size="12" font-weight="700" text-anchor="middle" class="mono">55.0 %</text>
                   <text id="ft-tk1-in" x="254" y="298" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">In: 0 kg/h</text>
 
-                  <!-- Outlet Isolation Valve XV-201 -->
-                  <polygon id="ft-xv201" points="244,354 264,354 254,366 264,378 244,378 254,366" fill="#1e293b" stroke="#64748b" stroke-width="1.3"/>
-                  <text x="234" y="369" fill="#8da2bc" font-size="8" text-anchor="end" class="mono">XV-201</text>
+                  <!-- Clickable Outlet Isolation Valve XV-201 -->
+                  <g class="pid-valve" data-valve-id="XV-201" id="ft-valve-XV-201">
+                    <title>XV-201 — ${t('ov.valve_tip')}</title>
+                    <rect x="200" y="351" width="68" height="30" fill="transparent"/>
+                    <polygon id="ft-xv201" points="244,354 264,354 254,366 264,378 244,378 254,366" fill="#ef4444" stroke="#f87171" stroke-width="1.4"/>
+                    <text x="234" y="369" fill="#e6edf5" font-size="8" font-weight="700" text-anchor="end" class="mono">XV-201</text>
+                  </g>
                 </g>
 
                 <!-- TANK 2 (TK-202) -->
@@ -356,9 +366,13 @@ export class FeedTrainPage {
                   <text id="ft-tk2-lvl" x="402" y="285" fill="#e6edf5" font-size="12" font-weight="700" text-anchor="middle" class="mono">60.0 %</text>
                   <text id="ft-tk2-in" x="402" y="298" fill="#8da2bc" font-size="8" text-anchor="middle" class="mono">In: 3000 kg/h</text>
 
-                  <!-- Outlet Isolation Valve XV-202 -->
-                  <polygon id="ft-xv202" points="392,354 412,354 402,366 412,378 392,378 402,366" fill="#10b981" stroke="#34d399" stroke-width="1.3"/>
-                  <text x="424" y="369" fill="#8da2bc" font-size="8" class="mono">XV-202</text>
+                  <!-- Clickable Outlet Isolation Valve XV-202 -->
+                  <g class="pid-valve" data-valve-id="XV-202" id="ft-valve-XV-202">
+                    <title>XV-202 — ${t('ov.valve_tip')}</title>
+                    <rect x="388" y="351" width="76" height="30" fill="transparent"/>
+                    <polygon id="ft-xv202" points="392,354 412,354 402,366 412,378 392,378 402,366" fill="#10b981" stroke="#34d399" stroke-width="1.4"/>
+                    <text x="424" y="369" fill="#e6edf5" font-size="8" font-weight="700" class="mono">XV-202</text>
+                  </g>
                 </g>
 
                 <!-- RECOVERY / REWORK TANK 3 (TK-203) WITH N2 BLANKET -->
@@ -598,6 +612,25 @@ export class FeedTrainPage {
       this.onNavigate?.('control');
     });
 
+    // Clickable Isolation & Routing Valves (stopPropagation so parent drawer does not open)
+    this.container.querySelectorAll('.pid-valve[data-valve-id]').forEach((vNode) => {
+      vNode.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const vid = vNode.getAttribute('data-valve-id');
+        const curOpen = this._isValveOpen(vid);
+        const nextOpen = !curOpen;
+        try {
+          await this.client.setValve(vid, nextOpen);
+          this.showToast(
+            t('ov.valve_toggled', { id: vid, state: nextOpen ? t('common.open') : t('common.closed') }),
+            nextOpen ? 'success' : 'warning'
+          );
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      });
+    });
+
     // Clickable equipment blocks open detail drawer
     this.container.querySelectorAll('.eq-node').forEach((node) => {
       node.addEventListener('click', () => {
@@ -605,6 +638,24 @@ export class FeedTrainPage {
         if (eqId && this.onSelectEquipment) this.onSelectEquipment(eqId);
       });
     });
+  }
+
+  _isValveOpen(vid) {
+    const vMap = this.lastState?.valves;
+    if (vMap && Object.prototype.hasOwnProperty.call(vMap, vid)) {
+      return Boolean(vMap[vid]);
+    }
+    const ft = this.lastState?.feed_train || {};
+    if (vid === 'XV-201') return Boolean(ft.tanks?.['1']?.outlet_valve_open);
+    if (vid === 'XV-202') return Boolean(ft.tanks?.['2']?.outlet_valve_open ?? true);
+    if (vid === 'XV-211W') return Boolean(ft.water_supply_valve_open);
+    const eva = ft.active_eva ?? 1;
+    const tk = ft.active_tank ?? 2;
+    if (vid === 'XV-201A') return eva === 2 && tk === 1;
+    if (vid === 'XV-202A') return eva === 2 && tk === 2;
+    if (vid === 'XV-201B') return eva === 1 && tk === 1;
+    if (vid === 'XV-202B') return eva === 1 && tk === 2;
+    return false;
   }
 
   onLanguageChange() {
@@ -674,11 +725,31 @@ export class FeedTrainPage {
     setEva(1);
     setEva(2);
 
+    const wsOpen = this._isValveOpen('XV-211W');
     this.container.querySelector('#ft-flow-eva1')?.classList.toggle('stopped', !(activeEva === 1 && medium === 'PRODUCT'));
     this.container.querySelector('#ft-flow-eva2')?.classList.toggle('stopped', !(activeEva === 2 && medium === 'PRODUCT'));
-    this.container.querySelector('#ft-flow-ws')?.classList.toggle('stopped', !ft.water_supply_valve_open);
-    this._txt('ft-ws-st', ft.water_supply_valve_open ? t('common.open') : t('common.closed'));
+    this.container.querySelector('#ft-flow-ws')?.classList.toggle('stopped', !wsOpen);
+    const wsBox = this.container.querySelector('#ft-xv211w-box');
+    const wsTxt = this.container.querySelector('#ft-ws-st');
+    if (wsBox && wsTxt) {
+      wsBox.setAttribute('fill', wsOpen ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.16)');
+      wsBox.setAttribute('stroke', wsOpen ? '#10b981' : '#ef4444');
+      wsTxt.setAttribute('fill', wsOpen ? '#10b981' : '#fca5a5');
+      wsTxt.textContent = wsOpen ? t('common.open') : t('common.closed');
+    }
     this._txt('ft-cip-st', ft.cip_active ? t('common.running') : 'IDLE');
+
+    // Upstream Matrix Valves (XV-201A / XV-202A / XV-201B / XV-202B)
+    ['XV-201A', 'XV-202A', 'XV-201B', 'XV-202B'].forEach((vid) => {
+      const open = this._isValveOpen(vid);
+      const rect = this.container.querySelector(`#ft-mat-${vid}`);
+      const txt = this.container.querySelector(`#ft-mat-txt-${vid}`);
+      if (rect && txt) {
+        rect.setAttribute('fill', open ? 'rgba(16,185,129,0.24)' : 'rgba(71,85,105,0.28)');
+        rect.setAttribute('stroke', open ? '#10b981' : '#64748b');
+        txt.setAttribute('fill', open ? '#6ee7b7' : '#94a3b8');
+      }
+    });
 
     // Feed Shift & Swap HPP Embedded Faceplates
     this._updateSeqPill('ft-fsi', 'ft-btn-fsi', seqs.FEED_SHIFT_INITIAL);
@@ -726,12 +797,13 @@ export class FeedTrainPage {
         cipEl.setAttribute('fill', tk.cip_spray_active ? '#c084fc' : '#22192e');
         cipEl.setAttribute('stroke', tk.cip_spray_active ? '#e9d5ff' : '#6b3b82');
       }
+      const xvOpen = this._isValveOpen(`XV-20${n}`);
       const xv = this.container.querySelector(`#ft-xv20${n}`);
       if (xv) {
-        xv.setAttribute('fill', tk.outlet_valve_open ? '#10b981' : '#1e293b');
-        xv.setAttribute('stroke', tk.outlet_valve_open ? '#34d399' : '#64748b');
+        xv.setAttribute('fill', xvOpen ? '#10b981' : '#ef4444');
+        xv.setAttribute('stroke', xvOpen ? '#34d399' : '#f87171');
       }
-      this.container.querySelector(`#ft-flow-tk${n}-out`)?.classList.toggle('stopped', !tk.outlet_valve_open);
+      this.container.querySelector(`#ft-flow-tk${n}-out`)?.classList.toggle('stopped', !xvOpen);
     });
 
     // Transfer Pumps PP-201 / PP-202

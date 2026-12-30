@@ -182,9 +182,11 @@ class ScadaApp {
     this._initTheme();
     applyStaticI18n();
 
-    // Instantiate all 7 SCADA page modules
+    // Instantiate all 8 SCADA page modules
     this.pages = {
       overview: new OverviewPage(document.getElementById('page-overview'), {
+        client: this.client,
+        showToast: (msg, type) => this.showToast(msg, type),
         onSelectEquipment: (eqId) => this.openDrawer(eqId),
         onNavigate: (p) => this.navigateTo(p),
       }),
@@ -615,7 +617,7 @@ class ScadaApp {
       costPill.className = `cost-pill ${mistakeCost >= 10000 ? 'critical' : mistakeCost > 0 ? 'warning' : 'ok'}`;
     }
 
-    // V0.3 Global Persistent Bottom Live Alarm Strip
+    // V0.3/V0.4.1 Global Persistent Bottom Live Alarm Strip with Specific Diagnostic Detail
     const bar = document.getElementById('bottom-alarm-strip');
     const barSev = document.getElementById('bottom-alarm-sev');
     const barMsg = document.getElementById('bottom-alarm-msg');
@@ -625,6 +627,7 @@ class ScadaApp {
       if (count === 0) {
         barSev.classList.add('hidden');
         barMsg.textContent = t('bar.normal');
+        barMsg.removeAttribute('title');
       } else {
         const latest = activeList.find((a) => !a.acknowledged) || activeList[activeList.length - 1];
         const lSev = String(latest.severity || '').toUpperCase();
@@ -632,7 +635,12 @@ class ScadaApp {
         barSev.textContent = lSev;
         barSev.className = `status-pill ${isCrit ? 'critical' : 'warning'}`;
         const label = pick(latest, 'label') || latest.tag;
-        barMsg.textContent = `[${latest.tag}] ${label}: ${fmt(latest.value, 2)} ${latest.unit || ''} (Lim ${fmt(latest.threshold, 2)}) · ${count > 1 ? `(+${count - 1})` : ''}`;
+        const detail = pick(latest, 'detail');
+        const guide = pick(latest, 'guidance');
+        const valSummary = `[${latest.tag}] ${label} ${fmt(latest.value, 2)} ${latest.unit || ''}`;
+        const suffix = count > 1 ? ` (+${count - 1})` : '';
+        barMsg.textContent = detail ? `${valSummary} — ${detail}${suffix}` : `${valSummary} (Lim ${fmt(latest.threshold, 2)})${suffix}`;
+        barMsg.setAttribute('title', guide ? `${barMsg.textContent}\n💡 ${guide}` : barMsg.textContent);
       }
     }
     if (barAck) {
